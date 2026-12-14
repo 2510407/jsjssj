@@ -19,7 +19,7 @@ function driveConfig(env){
     return k.type==="service_account"&&typeof k.client_email==="string"&&typeof k.private_key==="string"&&k.private_key.includes("BEGIN PRIVATE KEY")&&driveId(env.DRIVE_PSP_FOLDER)&&driveId(env.DRIVE_NDS_FOLDER)?k:null;
   }catch{return null;}
 }
-const provider=env=>driveConfig(env)?"drive":env.GAMES?"r2":null;
+const provider=env=>b2Configured(env)?"b2":driveConfig(env)?"drive":env.GAMES?"r2":null;
 const b64url=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
 const jwtPart=x=>b64url(enc.encode(JSON.stringify(x)));
 let tokenCache=null;
@@ -81,6 +81,67 @@ async function driveApi(env,url,route,p){
   return new Response(response.body,{headers:{"Content-Type":"application/octet-stream","Content-Length":String(f.size),"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Cross-Origin-Resource-Policy":"same-origin"}});
 }
 
+
+const b2Configured=env=>[env.B2_KEY_ID,env.B2_APPLICATION_KEY,env.B2_BUCKET_ID].every(x=>typeof x==="string"&&x.trim().length>0);
+function b2Origin(value){
+  const u=new URL(value);
+  if(u.protocol!=="https:"||!u.hostname.endsWith(".backblazeb2.com")||u.username||u.password||u.port||u.pathname!=="/"||u.search||u.hash)throw Error("Invalid B2 endpoint");
+  return u.origin;
+}
+async function b2Authorize(env){
+  const response=await fetch("https://api.backblazeb2.com/b2api/v4/b2_authorize_account",{headers:{Authorization:"Basic "+btoa(env.B2_KEY_ID.trim()+":"+env.B2_APPLICATION_KEY.trim())},redirect:"error"});
+  if(!response.ok)throw Error("B2 authorization failed ("+response.status+")");
+  const data=await response.json(),api=data.apiInfo?.storageApi,permissions=api?.allowed;
+  // Require a dedicated single-bucket application key, never a master key.
+  if(!Array.isArray(permissions?.buckets)||permissions.buckets.length!==1||permissions.buckets[0].id!==env.B2_BUCKET_ID.trim()||permissions.namePrefix||!permissions.capabilities?.includes("listFiles")||!permissions.capabilities?.includes("readFiles")||permissions.capabilities.some(c=>/^(write|delete|bypass|share)/.test(c)))throw Error("B2 read-only bucket key required");
+  if(typeof data.authorizationToken!=="string"||!data.authorizationToken)throw Error("B2 token missing");
+  return {apiUrl:b2Origin(api.apiUrl),downloadUrl:b2Origin(api.downloadUrl),token:data.authorizationToken,bucket:env.B2_BUCKET_ID.trim()};
+}
+async function b2List(auth,params){
+  const u=new URL(auth.apiUrl+"/b2api/v4/b2_list_file_names");
+  for(const [k,v] of Object.entries({bucketId:auth.bucket,...params}))u.searchParams.set(k,String(v));
+  const response=await fetch(u,{headers:{Authorization:auth.token},redirect:"error"});
+  if(!response.ok)throw Error("B2 list failed ("+response.status+")");
+  return response.json();
+}
+function validB2File(f,p,bucket){
+  return f?.bucketId===bucket&&f.action==="upload"&&validKey(p,f.fileName)&&typeof f.fileId==="string"&&f.fileId.length>0&&Number.isSafeInteger(f.contentLength)&&f.contentLength>0;
+}
+const b2Version=async f=>(await hash("b2:"+f.fileId+":"+f.contentLength)).slice(0,32);
+async function b2Api(env,url,route,p){
+  let auth;
+  try{auth=await b2Authorize(env);}catch(e){return json({error:"B2 인증 실패. 버킷 ID와 읽기 전용 Application Key를 확인하세요."},502);}
+  if(route==="/api/library"){
+    let next="",games=[],pages=0;
+    do{
+      if(++pages>40)return json({error:"B2 목록이 너무 큽니다."},502);
+      const data=await b2List(auth,{prefix:p+"/",maxFileCount:1000,...(next?{startFileName:next}:{})});
+      for(const f of data.files||[]){
+        if(!validB2File(f,p,auth.bucket))continue;
+        const filename=f.fileName.split("/").pop(),id=(await hash("b2:"+auth.bucket+":"+f.fileName)).slice(0,32),version=await b2Version(f);
+        games.push({id,version,title:filename.replace(/\.[^.]+$/,""),filename,size:f.contentLength,url:"/api/rom?platform="+p+"&key="+encodeURIComponent(f.fileName)+"&version="+version});
+      }
+      const previous=next;next=data.nextFileName||"";
+      if(next&&next===previous)throw Error("B2 pagination error");
+    }while(next);
+    return json({games});
+  }
+  const key=url.searchParams.get("key");
+  if(!validKey(p,key))return json({error:"Invalid key"},400);
+  const data=await b2List(auth,{prefix:key,startFileName:key,maxFileCount:1});
+  const f=data.files?.[0];
+  if(!validB2File(f,p,auth.bucket)||f.fileName!==key)return json({error:"Not found"},404);
+  if(url.searchParams.get("version")!==await b2Version(f))return json({error:"파일이 변경되었습니다. 라이브러리를 새로고침하세요."},409);
+  const download=new URL(auth.downloadUrl+"/b2api/v4/b2_download_file_by_id");
+  download.searchParams.set("fileId",f.fileId);
+  const response=await fetch(download,{headers:{Authorization:auth.token,"Accept-Encoding":"identity"},redirect:"error"});
+  if(!response.ok||!response.body)return json({error:"B2 다운로드 실패 ("+response.status+")"},502);
+  if(response.headers.get("X-Bz-File-Id")!==f.fileId||Number(response.headers.get("Content-Length"))!==f.contentLength||!["","identity"].includes((response.headers.get("Content-Encoding")||"").toLowerCase())){
+    await response.body.cancel();return json({error:"B2 파일 응답 정보 불일치"},502);
+  }
+  return new Response(response.body,{headers:{"Content-Type":"application/octet-stream","Content-Length":String(f.contentLength),"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Cross-Origin-Resource-Policy":"same-origin"}});
+}
+
 export async function onRequest({request,env}){
  const url=new URL(request.url), route=url.pathname.replace(/\/$/,""), method=request.method;
  try{
@@ -102,6 +163,7 @@ export async function onRequest({request,env}){
  if(!provider(env)||!secretOK(env))return json({error:"클라우드 미설정"},503);
  if(!await authenticated(request,env))return json({error:"로그인 필요"},401);
  const platform=url.searchParams.get("platform");if(!validPlatform(platform))return json({error:"Invalid platform"},400);
+ if(provider(env)==="b2")return await b2Api(env,url,route,platform);
  if(provider(env)==="drive")return await driveApi(env,url,route,platform);
  if(route==="/api/library"){
   let cursor,games=[];do{
