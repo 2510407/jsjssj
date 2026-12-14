@@ -93,7 +93,7 @@ async function b2Authorize(env){
   if(!response.ok)throw Error("B2 authorization failed ("+response.status+")");
   const data=await response.json(),api=data.apiInfo?.storageApi,permissions=api?.allowed;
   // Require a dedicated single-bucket application key, never a master key.
-  if(!Array.isArray(permissions?.buckets)||permissions.buckets.length!==1||permissions.buckets[0].id!==env.B2_BUCKET_ID.trim()||permissions.namePrefix||!permissions.capabilities?.includes("listFiles")||!permissions.capabilities?.includes("readFiles")||permissions.capabilities.some(c=>/^(write|delete|bypass|share)/.test(c)))throw Error("B2 read-only bucket key required");
+  if(!Array.isArray(permissions?.buckets)||permissions.buckets.length!==1||permissions.buckets[0].id!==env.B2_BUCKET_ID.trim()||permissions.namePrefix||!permissions.capabilities?.includes("listFiles")||!permissions.capabilities?.includes("readFiles")||permissions.capabilities.some(c=>/^(write|delete|bypass)/.test(c)))throw Error("B2 read-only bucket key required");
   if(typeof data.authorizationToken!=="string"||!data.authorizationToken)throw Error("B2 token missing");
   return {apiUrl:b2Origin(api.apiUrl),downloadUrl:b2Origin(api.downloadUrl),token:data.authorizationToken,bucket:env.B2_BUCKET_ID.trim()};
 }
