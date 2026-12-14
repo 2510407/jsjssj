@@ -1,0 +1,8 @@
+"use strict";
+const $=id=>document.getElementById(id);
+const status=$("status"), form=$("login"), logout=$("logout");
+async function api(route,body){const r=await fetch("../api/"+route,{method:body===undefined?"GET":"POST",credentials:"same-origin",cache:"no-store",...(body===undefined?{}:{headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});if(!(r.headers.get("content-type")||"").includes("application/json"))throw Error("Cloudflare Pages API가 아직 연결되지 않았습니다.");const data=await r.json();if(!r.ok)throw Error(data.error||"HTTP "+r.status);return data;}
+async function refresh(){form.hidden=true;logout.hidden=true;try{const s=await api("status");if(!s.configured){status.textContent="R2 연결 설정이 필요합니다. 로컬 라이브러리는 사용 가능합니다.";return;}status.textContent=s.authenticated?"R2 연결됨 · 개인 클라우드 게임을 실행할 수 있습니다.":"R2 연결됨 · 개인 접근 키로 로그인하세요.";form.hidden=s.authenticated;logout.hidden=!s.authenticated;}catch(e){status.textContent="현재 로컬 모드입니다. "+e.message;}}
+form.addEventListener("submit",async e=>{e.preventDefault();const b=form.querySelector("button");b.disabled=true;try{await api("login",{secret:$("secret").value});$("secret").value="";await refresh();}catch(e){status.textContent=e.message;}finally{b.disabled=false;}});
+logout.onclick=async()=>{logout.disabled=true;try{await api("logout",{});await refresh();}catch(e){status.textContent=e.message;}finally{logout.disabled=false;}};
+refresh();
