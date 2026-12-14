@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PSP Lite</title>
+<title>PSP Library</title>
+<link rel="stylesheet" href="./library.css">
 <style>
 :root{color-scheme:dark;font-family:system-ui,-apple-system,sans-serif;color:#f4f4f5;background:#09090b}
 *{box-sizing:border-box}body{margin:0;min-height:100dvh}button,select,input{font:inherit}
@@ -21,11 +22,19 @@ button,select{color:#f4f4f5;background:#27272a;border:1px solid #3f3f46;border-r
 </style>
 </head>
 <body>
-<header><div><b>PSP Lite</b><small>1.0 · WEB</small> · <a href="../">NDS</a></div><div><button id="reset" hidden>게임 변경</button> <button id="fullscreen" hidden>전체 화면</button></div></header>
+<header><div><b>PSP Library</b><small>1.1 · WEB</small> · <a href="../">NDS</a></div><div><button id="reset" hidden>게임 변경</button> <button id="fullscreen" hidden>전체 화면</button></div></header>
 <main>
+<section id="library" aria-label="PSP 게임 라이브러리">
+<div class="lib-hero"><div><div class="tag">PLAYSTATION PORTABLE / GAME LIBRARY</div><h1>내 게임</h1><p class="muted">게임을 한 번 등록하고, 다음부터는 표지를 눌러 실행하세요.</p></div><button id="lib-add" class="lib-primary">＋ 게임 등록</button></div>
+<div class="lib-tools"><input id="lib-search" type="search" placeholder="게임 검색" aria-label="게임 검색"><select id="lib-filter" aria-label="저장 위치"><option value="all">전체</option><option value="local">이 기기</option><option value="cloud">클라우드</option></select><span id="lib-count"></span></div>
+<div id="lib-storage" class="muted"></div>
+<div id="lib-message" role="status" aria-live="polite"></div><progress id="lib-progress" hidden></progress>
+<div id="lib-grid" class="lib-grid"></div>
+<dialog id="lib-dialog"><form id="lib-form"><h2 id="lib-dialog-title">게임 등록</h2><label for="lib-file">게임 파일 (ISO / CSO / PBP)</label><input type="file" id="lib-file" accept=".iso,.cso,.pbp"><label for="lib-title">게임 제목</label><input id="lib-title" required maxlength="120" placeholder="MLB 11 The Show"><label for="lib-cover">표지 이미지 (선택)</label><input type="file" id="lib-cover" accept="image/*"><p class="muted" id="lib-form-note">게임 파일은 이 브라우저에 저장되며 서버로 전송되지 않습니다.</p><div class="lib-actions"><button type="button" id="lib-cancel">취소</button><button type="submit" class="lib-primary" id="lib-submit">등록</button></div></form></dialog>
+</section>
 <section id="setup">
 <div class="tag">PLAYSTATION PORTABLE / WEBASSEMBLY</div>
-<h1>게임을 시작하세요.</h1>
+<h2>일회성 실행</h2>
 <p class="muted">로컬 ROM을 선택해 브라우저에서 플레이하세요. ROM 파일은 서버에 업로드하지 않습니다.</p>
 <p class="muted">PPSSPP · 멀티스레드 WASM · BIOS 불필요</p><p id="isolation" role="status">멀티스레드 환경 확인 중…</p>
 <label for="rom">게임 파일 (.iso / .cso / .pbp)</label>
@@ -39,7 +48,7 @@ button,select{color:#f4f4f5;background:#27272a;border:1px solid #3f3f46;border-r
 <div id="status" role="status" aria-live="polite">ROM 선택 대기 중</div>
 <details><summary>실행 로그</summary><pre id="log"></pre></details>
 </main>
-<footer>Powered by <a href="https://github.com/EmulatorJS/EmulatorJS" target="_blank" rel="noopener noreferrer">EmulatorJS</a> · 게임 파일 미포함 · PPSSPP</footer>
+<footer>Powered by <a href="https://github.com/EmulatorJS/EmulatorJS" target="_blank" rel="noopener noreferrer">EmulatorJS</a> · 게임 파일 미포함 · PPSSPP · 개인 라이브러리</footer>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -78,7 +87,7 @@ window.addEventListener("unhandledrejection",e=>{if(launching)log("초기화 오
 $("start").addEventListener("click",async()=>{
   if(launching||!rom||!isolationOK())return;
   launching=true;sync();
-  $("setup").hidden=true;$("gameWrap").hidden=false;$("reset").hidden=false;$("fullscreen").hidden=false;
+  $("setup").hidden=true;$("library").hidden=true;$("gameWrap").hidden=false;$("reset").hidden=false;$("fullscreen").hidden=false;
   try{
     if(!window.WebAssembly)throw new Error("WebAssembly를 지원하지 않는 브라우저입니다.");
     let storageAvailable=true;
@@ -148,6 +157,8 @@ async function prepareIsolation(){
 }
 prepareIsolation();
 if(isolationOK())sessionStorage.removeItem("psp-isolation-reload");
+window.PSPLite={ready:isolationOK,launch(file){if(launching||!isolationOK())throw new Error("PSP 멀티스레드 환경이 아직 준비되지 않았습니다.");if(!file||!file.size||!/\.(iso|cso|pbp)$/i.test(file.name))throw new Error("게임 파일을 실행할 수 없습니다.");choose(file);if($("start").disabled)throw new Error("게임 파일을 실행할 수 없습니다.");$("start").click();}};
 </script>
+<script src="./library.js" defer></script>
 </body>
 </html>
