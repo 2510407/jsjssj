@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NDS Lite</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,-apple-system,sans-serif;color:#f4f4f5;background:#09090b}
+*{box-sizing:border-box}body{margin:0;min-height:100dvh}button,select,input{font:inherit}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 24px;border-bottom:1px solid #27272a;background:#111114}header b{font-size:22px;letter-spacing:-1px}small,.muted{color:#a1a1aa}header small{margin-left:8px}
+main{width:min(1100px,100%);margin:auto;padding:24px}
+#setup{max-width:650px;margin:6vh auto;padding:32px;border:1px solid #303036;background:#151519;border-radius:24px}
+h1{font-size:36px;margin:8px 0;letter-spacing:-1.6px}p{line-height:1.6}.tag{font-size:12px;letter-spacing:2px;color:#a5b4fc}
+label{display:block;font-size:13px;color:#d4d4d8;margin:18px 0 7px}
+button,select{color:#f4f4f5;background:#27272a;border:1px solid #3f3f46;border-radius:10px;padding:11px 16px;cursor:pointer}button:hover{background:#3f3f46}button:disabled{opacity:.5;cursor:not-allowed}select{width:100%}.primary{background:#6366f1;border-color:#6366f1;font-weight:700;width:100%;margin-top:20px}.primary:hover{background:#4f46e5}
+#drop{border:1px dashed #52525b;border-radius:14px;padding:22px;text-align:center;cursor:pointer;overflow-wrap:anywhere}#drop.active{border-color:#818cf8;background:#252546}#drop:focus-visible{outline:2px solid #818cf8}
+#gameWrap{width:100%;height:min(78dvh,850px);min-height:360px;background:#000;overflow:hidden;border:1px solid #27272a;border-radius:16px}#game{width:100%;height:100%}
+#gameWrap:fullscreen{width:100vw;height:100dvh;max-height:none;border:0;border-radius:0}#status{padding:12px 0;color:#a1a1aa;font-size:13px;overflow-wrap:anywhere}#status.error{color:#fca5a5}
+#log{font:12px monospace;white-space:pre-wrap;overflow:auto;max-height:180px;color:#a1a1aa}details{margin-top:10px}summary{cursor:pointer;font-size:13px;color:#a1a1aa}footer{text-align:center;color:#71717a;font-size:12px;padding:18px}a{color:#a5b4fc}[hidden]{display:none!important}
+@media(max-width:600px){header{padding:12px}main{padding:12px}#setup{margin:3vh auto;padding:20px}h1{font-size:29px}header button{padding:8px}}
+</style>
+</head>
+<body>
+<header><div><b>NDS Lite</b><small>1.2 · WEB</small></div><div><button id="reset" hidden>게임 변경</button> <button id="fullscreen" hidden>전체 화면</button></div></header>
+<main>
+<section id="setup">
+<div class="tag">NINTENDO DS / WEBASSEMBLY</div>
+<h1>게임을 시작하세요.</h1>
+<p class="muted">로컬 ROM을 선택해 브라우저에서 플레이하세요. ROM 파일은 서버에 업로드하지 않습니다.</p>
+<label for="core">에뮬레이터 코어</label>
+<select id="core"><option value="desmume">DeSmuME (기본)</option><option value="desmume2015">DeSmuME 2015 (경량)</option><option value="melonds">melonDS (BIOS 필요)</option></select>
+<label for="rom">게임 파일 (.nds / .zip)</label>
+<input id="rom" type="file" accept=".nds,.zip" hidden>
+<div id="drop" role="button" tabindex="0">클릭하거나 ROM 파일을 여기에 놓으세요.</div>
+<div id="biosRow" hidden><label for="bios">BIOS ZIP (bios7.bin, bios9.bin, firmware.bin)</label><input id="bios" type="file" accept=".zip"></div>
+<button id="start" class="primary" disabled>게임 실행</button>
+<p class="muted" style="font-size:12px">첫 실행은 엔진 다운로드가 필요합니다. 게임 내 저장 및 에뮬레이터 메뉴의 세이브 내보내기를 사용하세요.</p>
+</section>
+<section id="gameWrap" hidden><div id="game"></div></section>
+<div id="status" role="status" aria-live="polite">ROM 선택 대기 중</div>
+<details><summary>실행 로그</summary><pre id="log"></pre></details>
+</main>
+<footer>Powered by <a href="https://github.com/EmulatorJS/EmulatorJS" target="_blank" rel="noopener noreferrer">EmulatorJS</a> · 게임 및 BIOS 파일 미포함</footer>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const CDN="https://cdn.emulatorjs.org/stable/data/";
+let rom=null, launching=false, started=false, timer=null;
+function log(message,error=false){
+  const text=String(message);
+  $("status").textContent=text;
+  $("status").classList.toggle("error",error);
+  $("log").textContent+=new Date().toLocaleTimeString()+" "+text+"\n";
+}
+function sync(){
+  const needsBios=$("core").value==="melonds";
+  $("biosRow").hidden=!needsBios;
+  $("start").disabled=launching||!rom||(needsBios&&!$("bios").files.length);
+}
+function choose(file){
+  if(!file)return;
+  if(!/\.(nds|zip)$/i.test(file.name)){log("NDS 또는 ZIP 파일을 선택하세요.",true);return;}
+  if(!file.size){log("빈 파일입니다.",true);return;}
+  rom=file;
+  $("drop").textContent=file.name+" · "+(file.size/1048576).toFixed(1)+" MB";
+  log("ROM 선택 완료: "+file.name);
+  sync();
+}
+$("rom").addEventListener("change",()=>choose($("rom").files[0]));
+$("drop").addEventListener("click",()=>$("rom").click());
+$("drop").addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();$("rom").click();}});
+for(const name of ["dragover","dragenter"]) $("drop").addEventListener(name,e=>{e.preventDefault();$("drop").classList.add("active");});
+$("drop").addEventListener("dragleave",()=>$("drop").classList.remove("active"));
+$("drop").addEventListener("drop",e=>{e.preventDefault();$("drop").classList.remove("active");choose(e.dataTransfer.files[0]);});
+$("core").addEventListener("change",sync);
+$("bios").addEventListener("change",sync);
+$("reset").addEventListener("click",()=>{if(!started||confirm("게임에서 저장했나요? 페이지를 다시 열면 현재 실행이 종료됩니다."))location.reload();});
+$("fullscreen").addEventListener("click",async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await $("gameWrap").requestFullscreen();}catch(e){log("전체 화면 오류: "+e.message,true);}});
+window.addEventListener("error",e=>{if(launching)log("오류: "+(e.message||e.target?.src||e.target?.href||"리소스 로딩 실패"),true);},true);
+window.addEventListener("unhandledrejection",e=>{if(launching)log("초기화 오류: "+String(e.reason),true);});
+$("start").addEventListener("click",async()=>{
+  if(launching||!rom)return;
+  launching=true;sync();
+  $("setup").hidden=true;$("gameWrap").hidden=false;$("reset").hidden=false;$("fullscreen").hidden=false;
+  try{
+    if(!window.WebAssembly)throw new Error("WebAssembly를 지원하지 않는 브라우저입니다.");
+    let storageAvailable=true;
+    try{localStorage.setItem("nds-lite-test","1");localStorage.removeItem("nds-lite-test");}catch{storageAvailable=false;}
+    log(storageAvailable?"게임 식별 정보 확인 중...":"브라우저 저장소 사용 불가. 세이브를 수동으로 내보내세요.");
+    const digest=await crypto.subtle.digest("SHA-256",await rom.arrayBuffer());
+    const gameID=(new DataView(digest).getUint32(0)&0x7fffffff)||1;
+    const core=$("core").value;
+    Object.assign(window,{
+      EJS_player:"#game",
+      EJS_core:core,
+      EJS_gameUrl:URL.createObjectURL(rom),
+      EJS_gameName:rom.name.replace(/\.[^.]+$/,""),
+      EJS_gameID:gameID,
+      EJS_pathtodata:CDN,
+      EJS_language:"en-US",
+      EJS_disableAutoLang:true,
+      EJS_startOnLoaded:true,
+      EJS_threads:false,
+      EJS_color:"#6366f1",
+      EJS_volume:0.5,
+      EJS_askBeforeExit:true,
+      EJS_disableLocalStorage:!storageAvailable,
+      EJS_ready:()=>log("에뮬레이터 준비 완료 · 코어 초기화 중"),
+      EJS_onGameStart:()=>{started=true;clearTimeout(timer);log("게임 실행 중 · "+rom.name+" · "+core);},
+      EJS_onExit:()=>{started=false;clearTimeout(timer);log("게임 종료 · 게임 변경 버튼으로 다시 시작하세요.");}
+    });
+    if(core==="melonds"&&$("bios").files[0])window.EJS_biosUrl=URL.createObjectURL($("bios").files[0]);
+    log("EmulatorJS 로더 다운로드 중...");
+    const loader=document.createElement("script");
+    loader.src=CDN+"loader.js";
+    loader.onload=()=>{if(!started)log("로더 로드 완료 · WASM 코어 및 리소스 로딩 중...");};
+    loader.onerror=()=>{clearTimeout(timer);log("EmulatorJS CDN 로더 연결 실패. 네트워크 상태를 확인하세요.",true);};
+    timer=setTimeout(()=>{if(!started)log("아직 초기화 중입니다. 게임 화면과 실행 로그를 확인하세요.",true);},60000);
+    document.body.appendChild(loader);
+  }catch(e){clearTimeout(timer);log("실행 실패: "+e.message,true);}
+});
+sync();
+</script>
+</body>
+</html>
