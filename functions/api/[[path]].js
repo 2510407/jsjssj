@@ -93,6 +93,8 @@ class B2AuthError extends Error {
 }
 function b2AuthHeader(env){
  const id=env.B2_KEY_ID.trim(),key=env.B2_APPLICATION_KEY.trim();
+ if(id===key)throw new B2AuthError("duplicate_keys","B2_KEY_ID와 B2_APPLICATION_KEY에 동일한 값이 저장되어 있습니다.");
+ if(/^["\']|["\']$/.test(key))throw new B2AuthError("key_quotes","B2_APPLICATION_KEY에 따옴표가 포함되어 있습니다.");
  if(!/^[A-Za-z0-9_-]+$/.test(id)||!/^[\x21-\x7e]+$/.test(key)||key.includes(":"))throw new B2AuthError("key_format","B2 키에 공백, 한글 또는 불필요한 문자가 있습니다. 발급된 keyID와 applicationKey 값만 입력하세요.");
  return "Basic "+btoa(id+":"+key);
 }
@@ -118,7 +120,11 @@ async function b2Authorize(env){
   const response=await b2AuthFetch(authorization);
   if(!response.ok){
     const body=await response.json().catch(()=>({}));
-    if(response.status===401)throw new B2AuthError("credentials","B2 인증 401: B2_KEY_ID와 B2_APPLICATION_KEY가 같은 키 쌍인지 확인하세요.");
+    if(response.status===401){
+      if(body?.code==="unsupported")throw new B2AuthError("api_unsupported","B2가 현재 Native API v4와 키의 호환성을 거부했습니다.");
+      if(body?.code==="unauthorized")throw new B2AuthError("credentials_rejected","B2가 실제 인증 키 쌍을 거부했습니다. Production 변수와 최신 배포를 확인하세요.");
+      throw new B2AuthError("auth_401_unknown","B2 인증 HTTP 401: 공식 오류 코드가 없는 응답입니다.");
+    }
     if(response.status===403&&body.code==="transaction_cap_exceeded")throw new B2AuthError("cap","B2 무료 요청 한도 초과. Caps & Alerts를 확인하세요.");
     throw new B2AuthError("upstream","B2 인증 서버 응답 오류 (HTTP "+response.status+").");
   }
@@ -183,7 +189,7 @@ export async function onRequest({request,env}){
  try{
  if(route==="/api/status"&&method==="GET"){
   const present=name=>typeof env[name]==="string"&&env[name].trim().length>0;
-  return json({configured:!!provider(env)&&secretOK(env),provider:provider(env),authenticated:await authenticated(request,env),diagnostics:{revision:"b2-auth-transport-v3",B2_BUCKET_ID:present("B2_BUCKET_ID"),B2_KEY_ID:present("B2_KEY_ID"),B2_APPLICATION_KEY:present("B2_APPLICATION_KEY"),HUB_SECRET:present("HUB_SECRET"),HUB_SECRET_minimum_length:secretOK(env),legacy_application_id_present:present("B2_APPLICATION_ID")}});
+  return json({configured:!!provider(env)&&secretOK(env),provider:provider(env),authenticated:await authenticated(request,env),diagnostics:{revision:"b2-auth-diagnostics-v4",B2_BUCKET_ID:present("B2_BUCKET_ID"),B2_KEY_ID:present("B2_KEY_ID"),B2_APPLICATION_KEY:present("B2_APPLICATION_KEY"),HUB_SECRET:present("HUB_SECRET"),HUB_SECRET_minimum_length:secretOK(env),legacy_application_id_present:present("B2_APPLICATION_ID")}});
  }
  if(route==="/api/login"||route==="/api/logout"){
   if(method!=="POST")return json({error:"Method not allowed"},405);
