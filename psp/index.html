@@ -23,11 +23,16 @@ button,select{color:#f4f4f5;background:#27272a;border:1px solid #3f3f46;border-r
 <link rel="stylesheet" href="./console.css?v=4">
 </head>
 <body data-platform="psp">
-<header><div><b>PSP Library</b><small>1.4 · WEB</small> · <a href="../">NDS</a> · <a href="../hub/">EMU HUB</a></div><div><button id="reset" hidden>게임 변경</button> <button id="fullscreen" hidden>전체 화면</button></div></header>
+<header><div><b>PSP Library</b><small>1.5 · WEB</small> · <a href="../">NDS</a> · <a href="../hub/">EMU HUB</a></div><div><button id="reset" hidden>게임 변경</button> <button id="fullscreen" hidden>전체 화면</button></div></header>
 <main>
 <section id="library" aria-label="PSP 게임 라이브러리">
 <div class="lib-hero"><div><div class="tag">PLAYSTATION PORTABLE / GAME LIBRARY</div><h1>내 게임</h1><p class="muted">게임을 한 번 등록하고, 다음부터는 표지를 눌러 실행하세요.</p></div><button id="lib-add" class="lib-primary">＋ 게임 등록</button></div>
 <div class="lib-tools"><input id="lib-search" type="search" placeholder="게임 검색" aria-label="게임 검색"><select id="lib-filter" aria-label="저장 위치"><option value="all">전체</option><option value="local">이 기기</option><option value="cloud">클라우드</option></select><span id="lib-count"></span></div>
+<details id="psp-performance" open style="padding:12px 16px;border:1px solid #ffffff26;border-radius:16px;background:#ffffff08;margin:16px 0 8px">
+<summary>PPSSPP 성능 설정</summary>
+<label for="perf-mode" style="margin-top:10px">실행 모드 (라이브러리 / 일회성 실행 공통)</label>
+<select id="perf-mode"><option value="speed">성능 우선 · 1x / 자동 프레임 스킵 1</option><option value="max">최대 경량 · 1x / 자동 프레임 스킵 2</option><option value="smooth">원본 화면 · 1x / 프레임 스킵 끄기</option><option value="custom">기존 PPSSPP 설정 유지</option></select>
+<p id="perf-note" class="muted" style="font-size:12px;margin:8px 0">게임을 저장한 뒤 재실행하면 새 모드가 적용됩니다. 프레임 스킵은 화면 표시 빈도를 줄이므로 타격 타이밍이 불편할 수 있습니다.</p></details>
 <div id="lib-storage" class="muted"></div>
 <div id="lib-message" role="status" aria-live="polite"></div><progress id="lib-progress" hidden></progress>
 <div id="lib-grid" class="lib-grid"></div>
@@ -55,6 +60,35 @@ button,select{color:#f4f4f5;background:#27272a;border:1px solid #3f3f46;border-r
 const $=id=>document.getElementById(id);
 const CDN="https://cdn.emulatorjs.org/stable/data/";
 let rom=null, launching=false, started=false, timer=null;
+const PERF_KEY="psp-performance-v1";
+const PERF_MODES=["speed","max","smooth","custom"];
+const commonPerf={ppsspp_internal_resolution:"480x272",ppsspp_software_rendering:"disabled",ppsspp_texture_scaling_level:"disabled",ppsspp_texture_deposterize:"disabled",ppsspp_texture_anisotropic_filtering:"disabled",ppsspp_frame_duplication:"disabled",ppsspp_texture_shader:"disabled",ppsspp_force_lag_sync:"disabled"};
+function perfOptions(mode){
+ if(mode==="custom")return {};
+ const skip=mode==="max"?"2":mode==="speed"?"1":"disabled";
+ return {...commonPerf,ppsspp_frameskip:skip,ppsspp_auto_frameskip:mode==="smooth"?"disabled":"enabled"};
+}
+try{const saved=localStorage.getItem(PERF_KEY);if(PERF_MODES.includes(saved))$("perf-mode").value=saved;}catch{}
+$("perf-mode").addEventListener("change",()=>{try{localStorage.setItem(PERF_KEY,$("perf-mode").value);}catch{}});
+function applyExistingPerf(gameID,gameName,options){
+ if(!Object.keys(options).length)return;
+ // Preserve every other setting and do not touch IndexedDB, ROM storage or saves.
+ const storageKey="ejs-"+gameID+"-psp-"+gameName+"-settings";
+ const raw=localStorage.getItem(storageKey);if(!raw)return;
+ const old=JSON.parse(raw);if(!old||typeof old!=="object"||Array.isArray(old))return;
+ if(old.settings&&typeof old.settings==="object"&&!Array.isArray(old.settings)){
+   localStorage.setItem(storageKey,JSON.stringify({...old,settings:{...old.settings,...options}}));
+ }
+}
+function reportPerf(options){
+ const e=window.EJS_emulator;
+ if(!Object.keys(options).length||typeof e?.getSettingValue!=="function")return;
+ const reported=[];
+ for(const key of ["ppsspp_internal_resolution","ppsspp_frameskip","ppsspp_auto_frameskip","ppsspp_cpu_core"]){
+   try{const value=e.getSettingValue(key);if(typeof value==="string"||typeof value==="number")reported.push(key.replace("ppsspp_","")+"="+value);}catch{}
+ }
+ if(reported.length)log("코어 설정 보고값 (실제 FPS 아님): "+reported.join(" · "));
+}
 const isolationOK=()=>window.crossOriginIsolated&&typeof SharedArrayBuffer==="function";
 function log(message,error=false){
   const text=String(message);
@@ -100,11 +134,16 @@ $("start").addEventListener("click",async()=>{
     const digest=await crypto.subtle.digest("SHA-256",await key.arrayBuffer());
     const gameID=(new DataView(digest).getUint32(0)&0x7fffffff)||1;
     const core="psp";
+    const gameName=rom.name.replace(/\.[^.]+$/,"");
+    const mode=$("perf-mode").value,options=perfOptions(mode);
+    if(storageAvailable)try{applyExistingPerf(gameID,gameName,options);}catch{log("기존 설정 병합 실패 · 기본 코어 옵션으로 시도합니다.",true);}
+    log("PPSSPP 모드: "+mode+" · 멀티스레드 활성");
     Object.assign(window,{
       EJS_player:"#game",
       EJS_core:core,
       EJS_gameUrl:URL.createObjectURL(rom),
-      EJS_gameName:rom.name.replace(/\.[^.]+$/,""),
+      EJS_gameName:gameName,
+      EJS_defaultOptions:options,
       EJS_gameID:gameID,
       EJS_pathtodata:CDN,
       EJS_language:"en-US",
@@ -116,7 +155,7 @@ $("start").addEventListener("click",async()=>{
       EJS_askBeforeExit:true,
       EJS_disableLocalStorage:!storageAvailable,
       EJS_ready:()=>log("에뮬레이터 준비 완료 · 코어 초기화 중"),
-      EJS_onGameStart:()=>{started=true;clearTimeout(timer);window.dispatchEvent(new Event("emu-game-start"));log("게임 실행 중 · "+rom.name+" · "+core);},
+      EJS_onGameStart:()=>{started=true;clearTimeout(timer);window.dispatchEvent(new Event("emu-game-start"));log("게임 실행 중 · "+rom.name+" · "+core);reportPerf(options);},
       EJS_onExit:()=>{started=false;clearTimeout(timer);window.dispatchEvent(new Event("emu-game-exit"));log("게임 종료 · 게임 변경 버튼으로 다시 시작하세요.");}
     });
 
