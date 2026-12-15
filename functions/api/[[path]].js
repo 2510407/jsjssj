@@ -141,10 +141,11 @@ async function b2Authorize(env){
 }
 async function b2List(auth,params){
   const u=new URL(auth.apiUrl+"/b2api/v4/b2_list_file_names");
-  for(const [k,v] of Object.entries({bucketId:auth.bucket,...params}))u.searchParams.set(k,String(v));
-  const response=await fetch(u,{headers:{Authorization:auth.token},redirect:"error"});
-  if(!response.ok)throw Error("B2 list failed ("+response.status+")");
-  return response.json();
+  let response;
+  try{response=await fetch(u,{method:"POST",headers:{Authorization:auth.token,"Content-Type":"application/json"},body:JSON.stringify({bucketId:auth.bucket,...params}),redirect:"error"});}
+  catch{throw new B2AuthError("list_network","B2 인증 성공 · 파일 목록 서버 연결 실패");}
+  if(!response.ok){const data=await response.json().catch(()=>({}));const code=["bad_request","unauthorized","bad_auth_token","expired_auth_token","transaction_cap_exceeded","unsupported"].includes(data?.code)?data.code:"unknown";throw new B2AuthError("list_"+code,"B2 인증 성공 · 파일 목록 요청 실패 (HTTP "+response.status+", "+code+")");}
+  try{return await response.json();}catch{throw new B2AuthError("list_schema","B2 인증 성공 · 파일 목록 응답 해석 실패");}
 }
 function validB2File(f,p,bucket){
   return f?.bucketId===bucket&&f.action==="upload"&&validKey(p,f.fileName)&&typeof f.fileId==="string"&&f.fileId.length>0&&Number.isSafeInteger(f.contentLength)&&f.contentLength>0;
@@ -189,7 +190,7 @@ export async function onRequest({request,env}){
  try{
  if(route==="/api/status"&&method==="GET"){
   const present=name=>typeof env[name]==="string"&&env[name].trim().length>0;
-  return json({configured:!!provider(env)&&secretOK(env),provider:provider(env),authenticated:await authenticated(request,env),diagnostics:{revision:"b2-auth-diagnostics-v4",B2_BUCKET_ID:present("B2_BUCKET_ID"),B2_KEY_ID:present("B2_KEY_ID"),B2_APPLICATION_KEY:present("B2_APPLICATION_KEY"),HUB_SECRET:present("HUB_SECRET"),HUB_SECRET_minimum_length:secretOK(env),legacy_application_id_present:present("B2_APPLICATION_ID")}});
+  return json({configured:!!provider(env)&&secretOK(env),provider:provider(env),authenticated:await authenticated(request,env),diagnostics:{revision:"b2-list-post-v5",B2_BUCKET_ID:present("B2_BUCKET_ID"),B2_KEY_ID:present("B2_KEY_ID"),B2_APPLICATION_KEY:present("B2_APPLICATION_KEY"),HUB_SECRET:present("HUB_SECRET"),HUB_SECRET_minimum_length:secretOK(env),legacy_application_id_present:present("B2_APPLICATION_ID")}});
  }
  if(route==="/api/login"||route==="/api/logout"){
   if(method!=="POST")return json({error:"Method not allowed"},405);
@@ -227,5 +228,5 @@ export async function onRequest({request,env}){
  const object=await env.GAMES.get(key,{onlyIf:{etagMatches:head.etag}});
  if(!object||!object.body)return json({error:"파일이 변경되었습니다."},409);
  return new Response(object.body,{headers:{"Content-Type":"application/octet-stream","Content-Length":String(object.size),"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Cross-Origin-Resource-Policy":"same-origin","ETag":object.httpEtag}});
- }catch{return json({error:"서버 요청 실패"},500);}
+ }catch(e){return e instanceof B2AuthError?json({error:e.message,code:e.code},502):json({error:"서버 요청 실패",code:"unexpected_server"},500);}
 }
