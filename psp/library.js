@@ -48,6 +48,44 @@ function setupStatsUI(){
 }
 let favoriteOnly=false,recentGame=null;
 
+
+let selectedKey=null,visibleGames=[];
+function setupConsoleUI(){
+ const feature=el("section","emu-feature");
+ feature.id="emu-feature";feature.setAttribute("aria-label","선택한 게임");
+ $("lib-grid").after(feature);
+ $("lib-grid").addEventListener("keydown",e=>{
+   if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key)||e.target?.classList?.contains("lib-art")!==true)return;
+   const arts=[...$("lib-grid").querySelectorAll(".lib-art")],i=arts.indexOf(e.target);
+   if(i<0)return;
+   const index=e.key==="Home"?0:e.key==="End"?arts.length-1:Math.max(0,Math.min(arts.length-1,i+(e.key==="ArrowRight"?1:-1)));
+   e.preventDefault();arts[index]?.focus();arts[index]?.scrollIntoView({block:"nearest",inline:"nearest"});if(visibleGames[index])selectGame(visibleGames[index]);
+ });
+}
+function selectGame(g){selectedKey=g?statKey(g):null;refreshFeature(g);}
+function refreshFeature(g){
+ const panel=$("emu-feature");if(!panel)return;
+ panel.replaceChildren();
+ for(const card of $("lib-grid").querySelectorAll(".lib-card")){
+   const selected=!!g&&card.dataset.gameKey===statKey(g);card.classList.toggle("selected",selected);
+   card.querySelector(".lib-art")?.setAttribute("aria-pressed",String(selected));
+ }
+ if(g?.cover){const art=el("img","emu-feature-art");art.alt="";art.onerror=()=>art.remove();art.src=g.cover;panel.append(art);}
+ const content=el("div","emu-feature-content"),tag=el("div","emu-feature-tag",g?(g.source==="local"?"LOCAL LIBRARY":"CLOUD LIBRARY"):"YOUR COLLECTION");
+ content.append(tag,el("h2","",g?g.title:"플레이할 게임을 선택하세요"));
+ const actions=el("div","emu-feature-actions");
+ if(g){
+   const stats=gameStats(g);content.append(el("p","",(g.source==="local"?"이 기기":"클라우드")+" · "+sizeText(g.size)+" · 플레이 "+formatTime(stats.seconds)+" · "+stats.count+"회"));
+   if(stats.last)content.append(el("p","","최근 실행 "+new Date(stats.last).toLocaleDateString("ko-KR")));
+   actions.append(button("▶ 플레이",()=>play(g),"lib-primary"),button(stats.favorite?"★ 즐겨찾기 해제":"☆ 즐겨찾기",()=>toggleFavorite(g)));
+   if(g.source==="local")actions.append(button("게임 정보 편집",()=>openDialog(g)),button("삭제",()=>deleteGame(g)));else actions.append(button("캐시 삭제",()=>deleteCache(g)));
+ }else{
+   content.append(el("p","","게임을 등록하면 이곳에 게임 정보와 실행 버튼이 표시됩니다."));
+   const add=button("＋ 게임 등록",()=>openDialog(),"lib-primary");add.disabled=busy||!metadataOK;actions.append(add);
+ }
+ content.append(actions);panel.append(content);
+}
+
 function render(){const q=$("lib-search").value.trim().toLowerCase(),filter=$("lib-filter").value;const all=[...local.map(x=>({...x,source:"local"})),...cloud.map(x=>({...x,source:"cloud"}))];const stored=readStats();for(const g of all)g.stats=gameStats(g,stored);
  const order=$("lib-sort")?.value||"recent",byName=(a,b)=>a.title.localeCompare(b.title,"ko");
  const sorters={recent:(a,b)=>b.stats.last-a.stats.last,name:byName,time:(a,b)=>b.stats.seconds-a.stats.seconds,size:(a,b)=>(b.size||0)-(a.size||0),added:(a,b)=>(b.addedAt||0)-(a.addedAt||0)};
@@ -56,9 +94,9 @@ function render(){const q=$("lib-search").value.trim().toLowerCase(),filter=$("l
  const fav=$("lib-favorites"),recent=$("lib-recent");fav.textContent=(favoriteOnly?"★":"☆")+" 즐겨찾기만";fav.setAttribute("aria-pressed",String(favoriteOnly));fav.disabled=busy;
  recent.textContent=recentGame?"▶ "+recentGame.title+" 실행":"▶ 최근 게임 실행";recent.disabled=busy||!recentGame;
  $("lib-summary").textContent="등록 "+all.length+"개 · 즐겨찾기 "+all.filter(g=>g.stats.favorite).length+"개 · 누적 "+formatTime(all.reduce((sum,g)=>sum+g.stats.seconds,0));
- const items=all.filter(x=>(!favoriteOnly||x.stats.favorite)&&(filter==="all"||x.source===filter)&&x.title.toLowerCase().includes(q));$("lib-count").textContent=items.length+" / "+all.length+"개";const grid=$("lib-grid");grid.replaceChildren();$("lib-add").disabled=busy||!metadataOK;
-if(!items.length){const empty=el("div","lib-empty");empty.append(el("b","",all.length?"검색 결과 없음":"아직 등록된 게임이 없습니다."),el("span","",all.length?"검색어나 필터를 변경하세요.":"게임 등록에서 보유한 PSP 파일을 한 번 추가하세요."));grid.append(empty);return;}
-for(const g of items){const card=el("article","lib-card"),art=button("",()=>play(g),"lib-art");art.setAttribute("aria-label",g.title+" 플레이");art.append(el("strong","",g.title));if(g.cover){const img=el("img");img.alt="";img.loading="lazy";img.onerror=()=>img.remove();img.src=g.cover;art.append(img);}art.append(el("span","lib-platform","PSP"));const info=el("div","lib-card-info");info.append(el("h3","",g.title),el("p","",(g.source==="local"?"이 기기":"클라우드")+" · "+sizeText(g.size)));if(g.stats.last)info.append(el("p","","최근: "+new Date(g.stats.last).toLocaleDateString("ko-KR")));info.append(el("p","","플레이 "+formatTime(g.stats.seconds)+" · "+g.stats.count+"회"));const favBtn=button(g.stats.favorite?"★":"☆",()=>toggleFavorite(g),"lib-star");favBtn.setAttribute("aria-label",g.title+" 즐겨찾기");favBtn.setAttribute("aria-pressed",String(g.stats.favorite));const actions=el("div","lib-card-actions");actions.append(button("▶ 플레이",()=>play(g),"lib-primary"));if(g.source==="local"){actions.append(button("편집",()=>openDialog(g)),button("삭제",()=>deleteGame(g)));}else actions.append(button("캐시 삭제",()=>deleteCache(g)));card.append(art,favBtn,info,actions);grid.append(card);}}
+ const items=all.filter(x=>(!favoriteOnly||x.stats.favorite)&&(filter==="all"||x.source===filter)&&x.title.toLowerCase().includes(q));$("lib-count").textContent=items.length+" / "+all.length+"개";const grid=$("lib-grid"),oldScroll=grid.scrollLeft;grid.replaceChildren();visibleGames=items;$("lib-add").disabled=busy||!metadataOK;
+if(!items.length){const empty=el("div","lib-empty");empty.append(el("b","",all.length?"검색 결과 없음":"아직 등록된 게임이 없습니다."),el("span","",all.length?"검색어나 필터를 변경하세요.":"게임 등록에서 보유한 PSP 파일을 한 번 추가하세요."));grid.append(empty);selectGame(null);return;}
+for(const g of items){const card=el("article","lib-card"),art=button("",()=>selectGame(g),"lib-art");card.dataset.gameKey=statKey(g);art.setAttribute("aria-label",g.title+" 선택");art.setAttribute("aria-pressed","false");art.addEventListener("dblclick",()=>play(g));art.append(el("strong","",g.title));if(g.cover){const img=el("img");img.alt="";img.loading="lazy";img.onerror=()=>img.remove();img.src=g.cover;art.append(img);}art.append(el("span","lib-platform","PSP"));const info=el("div","lib-card-info");info.append(el("h3","",g.title),el("p","",(g.source==="local"?"이 기기":"클라우드")+" · "+sizeText(g.size)));if(g.stats.last)info.append(el("p","","최근: "+new Date(g.stats.last).toLocaleDateString("ko-KR")));info.append(el("p","","플레이 "+formatTime(g.stats.seconds)+" · "+g.stats.count+"회"));const favBtn=button(g.stats.favorite?"★":"☆",()=>toggleFavorite(g),"lib-star");favBtn.setAttribute("aria-label",g.title+" 즐겨찾기");favBtn.setAttribute("aria-pressed",String(g.stats.favorite));const actions=el("div","lib-card-actions");actions.append(button("▶ 플레이",()=>play(g),"lib-primary"));if(g.source==="local"){actions.append(button("편집",()=>openDialog(g)),button("삭제",()=>deleteGame(g)));}else actions.append(button("캐시 삭제",()=>deleteCache(g)));card.append(art,favBtn,info,actions);grid.append(card);}grid.scrollLeft=oldScroll;selectGame(items.find(g=>statKey(g)===selectedKey)||items[0]||null);}
 function setBusy(value){busy=value;render();$("lib-submit").disabled=value;$("lib-cancel").disabled=value;}
 function openDialog(game=null){if(busy)return;editing=game;$("lib-form").reset();$("lib-dialog-title").textContent=game?"게임 정보 편집":"게임 등록";$("lib-file").disabled=!!game;$("lib-file").required=!game;$("lib-title").value=game?.title||"";$("lib-submit").textContent=game?"저장":"등록";$("lib-form-note").textContent=game?"제목과 표지를 변경합니다. 기존 게임 파일은 유지됩니다.":"이 기기에 게임 파일을 저장합니다. 서버로 전송하지 않습니다.";$("lib-dialog").showModal();}
 $("lib-add").onclick=()=>openDialog();
@@ -87,5 +125,5 @@ async function catalogResponse(){
    }catch{return fallback();}
  }
  async function loadCloud(){try{const response=await catalogResponse();if(!response.ok){const error=await response.json().catch(()=>({}));throw Error(error.error||"HTTP "+response.status);}const data=await response.json();if(!Array.isArray(data.games))throw Error("목록 형식 오류");const ids=new Set();cloud=data.games.flatMap(x=>{try{if(!x||typeof x.id!=="string"||!/^[a-zA-Z0-9_-]{1,64}$/.test(x.id)||ids.has(x.id)||typeof x.version!=="string"||!/^[a-zA-Z0-9_-]{1,64}$/.test(x.version)||typeof x.title!=="string"||typeof x.filename!=="string"||!validName(x.filename)||typeof x.url!=="string")return [];const url=new URL(x.url,location.href);if(url.protocol!=="https:"||url.username||url.password)return [];let cover="";if(typeof x.cover==="string"&&x.cover){const c=new URL(x.cover,location.href);if(c.protocol==="https:")cover=c.href;}ids.add(x.id);return [{id:x.id,version:x.version,title:x.title,filename:x.filename,url:url.href,size:Number.isSafeInteger(x.size)&&x.size>0?x.size:0,cover}];}catch{return [];}});render();}catch(e){message("클라우드 목록 오류: "+e.message+" · 로컬 등록은 사용 가능합니다.",true);}}
-loadLocal();setupStatsUI();render();storageInfo();loadCloud();
+loadLocal();setupStatsUI();setupConsoleUI();render();storageInfo();loadCloud();
 })();
