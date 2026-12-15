@@ -91,11 +91,31 @@ function b2Origin(value){
 class B2AuthError extends Error {
  constructor(code,message){super(message);this.code=code;}
 }
+function b2AuthHeader(env){
+ const id=env.B2_KEY_ID.trim(),key=env.B2_APPLICATION_KEY.trim();
+ if(!/^[A-Za-z0-9_-]+$/.test(id)||!/^[\x21-\x7e]+$/.test(key)||key.includes(":"))throw new B2AuthError("key_format","B2 키에 공백, 한글 또는 불필요한 문자가 있습니다. 발급된 keyID와 applicationKey 값만 입력하세요.");
+ return "Basic "+btoa(id+":"+key);
+}
+async function b2AuthFetch(authorization){
+ let url=new URL("https://api.backblazeb2.com/b2api/v4/b2_authorize_account");
+ for(let hop=0;hop<4;hop++){
+   let response;
+   for(let attempt=0;attempt<2;attempt++){
+     try{response=await fetch(url.href,{method:"GET",headers:{Authorization:authorization,Accept:"application/json"},redirect:"manual",signal:AbortSignal.timeout(10000),cache:"no-store"});break;}
+     catch(e){if(attempt===1){const timeout=e?.name==="TimeoutError"||e?.name==="AbortError";throw new B2AuthError(timeout?"network_timeout":"network_fetch",timeout?"B2 인증 서버 응답 시간 초과":"Cloudflare에서 B2 인증 요청 실패 (fetch).");}}
+   }
+   if(![301,302,303,307,308].includes(response.status))return response;
+   let next;try{next=new URL(response.headers.get("Location")||"",url);}catch{}
+   if(response.body)await response.body.cancel().catch(()=>{});
+   if(!next||next.protocol!=="https:"||!/^api[0-9]*\.backblazeb2\.com$/.test(next.hostname)||next.port||next.username||next.password||next.pathname!=="/b2api/v4/b2_authorize_account"||next.search||next.hash)throw new B2AuthError("redirect_denied","B2 인증 서버의 리디렉션 주소가 허용 범위를 벗어났습니다.");
+   if(next.href===url.href)throw new B2AuthError("redirect_loop","B2 인증 서버 리디렉션이 반복됩니다.");
+   url=next;
+ }
+ throw new B2AuthError("redirect_loop","B2 인증 서버 리디렉션 횟수 초과");
+}
 async function b2Authorize(env){
-  let response;
-  try{
-    response=await fetch("https://api.backblazeb2.com/b2api/v4/b2_authorize_account",{headers:{Authorization:"Basic "+btoa(env.B2_KEY_ID.trim()+":"+env.B2_APPLICATION_KEY.trim())},redirect:"error"});
-  }catch{throw new B2AuthError("network","B2 인증 서버에 연결할 수 없습니다.");}
+  const authorization=b2AuthHeader(env);
+  const response=await b2AuthFetch(authorization);
   if(!response.ok){
     const body=await response.json().catch(()=>({}));
     if(response.status===401)throw new B2AuthError("credentials","B2 인증 401: B2_KEY_ID와 B2_APPLICATION_KEY가 같은 키 쌍인지 확인하세요.");
@@ -163,7 +183,7 @@ export async function onRequest({request,env}){
  try{
  if(route==="/api/status"&&method==="GET"){
   const present=name=>typeof env[name]==="string"&&env[name].trim().length>0;
-  return json({configured:!!provider(env)&&secretOK(env),provider:provider(env),authenticated:await authenticated(request,env),diagnostics:{revision:"b2-auth-check-v2",B2_BUCKET_ID:present("B2_BUCKET_ID"),B2_KEY_ID:present("B2_KEY_ID"),B2_APPLICATION_KEY:present("B2_APPLICATION_KEY"),HUB_SECRET:present("HUB_SECRET"),HUB_SECRET_minimum_length:secretOK(env),legacy_application_id_present:present("B2_APPLICATION_ID")}});
+  return json({configured:!!provider(env)&&secretOK(env),provider:provider(env),authenticated:await authenticated(request,env),diagnostics:{revision:"b2-auth-transport-v3",B2_BUCKET_ID:present("B2_BUCKET_ID"),B2_KEY_ID:present("B2_KEY_ID"),B2_APPLICATION_KEY:present("B2_APPLICATION_KEY"),HUB_SECRET:present("HUB_SECRET"),HUB_SECRET_minimum_length:secretOK(env),legacy_application_id_present:present("B2_APPLICATION_ID")}});
  }
  if(route==="/api/login"||route==="/api/logout"){
   if(method!=="POST")return json({error:"Method not allowed"},405);
