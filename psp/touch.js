@@ -20,10 +20,10 @@
    }
  }
  function clear(){pointers.clear();transmit();layer.querySelectorAll(".is-pressed").forEach(b=>b.classList.remove("is-pressed"));layer.querySelectorAll(".emu-stick-knob").forEach(n=>n.style.transform="translate(-50%,-50%)");}
- function bindPointer(target,calculate,reset){
+ function bindPointer(target,calculate,reset,single=false){
    const owned=new Set();
    function release(e){if(!owned.delete(e.pointerId))return;pointers.delete(e.pointerId);transmit();if(!owned.size){target.classList.remove("is-pressed");reset?.();}}
-   target.addEventListener("pointerdown",e=>{if(!enabled||!started||e.button!==0)return;e.preventDefault();e.stopPropagation();owned.add(e.pointerId);try{target.setPointerCapture(e.pointerId);}catch{}target.classList.add("is-pressed");pointers.set(e.pointerId,calculate(e));transmit();});
+   target.addEventListener("pointerdown",e=>{if(!enabled||!started||e.button!==0)return;if(single&&[...owned].some(id=>pointers.has(id)))return;for(const id of owned)if(!pointers.has(id))owned.delete(id);e.preventDefault();e.stopPropagation();owned.add(e.pointerId);try{target.setPointerCapture(e.pointerId);}catch{}target.classList.add("is-pressed");pointers.set(e.pointerId,calculate(e));transmit();});
    target.addEventListener("pointermove",e=>{if(!owned.has(e.pointerId)||!pointers.has(e.pointerId))return;e.preventDefault();pointers.set(e.pointerId,calculate(e));transmit();});
    for(const t of ["pointerup","pointercancel","lostpointercapture"])target.addEventListener(t,release);
    target.addEventListener("contextmenu",e=>e.preventDefault());
@@ -32,7 +32,6 @@
  function stick(analog){
    const outer=make("div","emu-stick"+(analog?" analog":" digital"));outer.setAttribute("role","group");outer.setAttribute("aria-label",analog?"아날로그 스틱":"방향 조이스틱");
    const knob=make("div","emu-stick-knob");outer.append(knob);
-   let owner=null;
    bindPointer(outer,e=>{
      const rect=outer.getBoundingClientRect(),radius=Math.max(1,Math.min(rect.width,rect.height)*.34);
      let x=(e.clientX-rect.left-rect.width/2)/radius,y=(e.clientY-rect.top-rect.height/2)/radius;
@@ -40,7 +39,7 @@
      knob.style.transform="translate(calc(-50% + "+(x*radius)+"px),calc(-50% + "+(y*radius)+"px))";
      if(analog){const val=a=>Math.round(Math.max(0,(a-.12)/.88)*32767);return new Map([[19,val(-y)],[18,val(y)],[17,val(-x)],[16,val(x)]]);}
      const d=.28;return new Map([[4,y<-d?1:0],[5,y>d?1:0],[6,x<-d?1:0],[7,x>d?1:0]]);
-   },()=>{knob.style.transform="translate(-50%,-50%)";});
+   },()=>{knob.style.transform="translate(-50%,-50%)";},true);
    return outer;
  }
  const shoulders=make("div","emu-shoulders");shoulders.append(digital("L",10,"shoulder","왼쪽 숄더 L"),digital("R",11,"shoulder","오른쪽 숄더 R"));
