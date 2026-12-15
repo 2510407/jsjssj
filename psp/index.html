@@ -20,10 +20,10 @@ button,select{color:#f4f4f5;background:#27272a;border:1px solid #3f3f46;border-r
 #log{font:12px monospace;white-space:pre-wrap;overflow:auto;max-height:180px;color:#a1a1aa}details{margin-top:10px}summary{cursor:pointer;font-size:13px;color:#a1a1aa}footer{text-align:center;color:#71717a;font-size:12px;padding:18px}a{color:#a5b4fc}[hidden]{display:none!important}
 @media(max-width:600px){header{padding:12px}main{padding:12px}#setup{margin:3vh auto;padding:20px}h1{font-size:29px}header button{padding:8px}}
 </style>
-<link rel="stylesheet" href="./console.css?v=3">
+<link rel="stylesheet" href="./console.css?v=4">
 </head>
 <body data-platform="psp">
-<header><div><b>PSP Library</b><small>1.3 · WEB</small> · <a href="../">NDS</a> · <a href="../hub/">EMU HUB</a></div><div><button id="reset" hidden>게임 변경</button> <button id="fullscreen" hidden>전체 화면</button></div></header>
+<header><div><b>PSP Library</b><small>1.4 · WEB</small> · <a href="../">NDS</a> · <a href="../hub/">EMU HUB</a></div><div><button id="reset" hidden>게임 변경</button> <button id="fullscreen" hidden>전체 화면</button></div></header>
 <main>
 <section id="library" aria-label="PSP 게임 라이브러리">
 <div class="lib-hero"><div><div class="tag">PLAYSTATION PORTABLE / GAME LIBRARY</div><h1>내 게임</h1><p class="muted">게임을 한 번 등록하고, 다음부터는 표지를 눌러 실행하세요.</p></div><button id="lib-add" class="lib-primary">＋ 게임 등록</button></div>
@@ -161,6 +161,6 @@ if(isolationOK())sessionStorage.removeItem("psp-isolation-reload");
 window.PSPLite={ready:isolationOK,launch(file){if(launching||!isolationOK())throw new Error("PSP 멀티스레드 환경이 아직 준비되지 않았습니다.");if(!file||!file.size||!/\.(iso|cso|pbp)$/i.test(file.name))throw new Error("게임 파일을 실행할 수 없습니다.");choose(file);if($("start").disabled)throw new Error("게임 파일을 실행할 수 없습니다.");$("start").click();}};
 </script>
 <script src="./library.js?v=3" defer></script>
-<script src="./touch.js?v=3" defer></script>
+<script src="./touch.js?v=4" defer></script>
 </body>
 </html>
