@@ -7,6 +7,40 @@
  const btn=(text,cls,label)=>{const b=make("button",cls,text);b.type="button";b.setAttribute("aria-label",label||text);return b;};
  const layer=make("div","emu-touch-layer");layer.hidden=true;
  const bar=make("div","emu-touch-toolbar"),toggle=btn("터치 패드","emu-pad-toggle");toggle.hidden=true;toggle.setAttribute("aria-pressed","false");bar.append(toggle);
+ const settingsKey=key+"-appearance-v1";
+ const defaults={transparency:0,size:100};
+ function normalizeSettings(value){
+   const clamp=(v,lo,hi,fallback)=>typeof v==="number"&&Number.isFinite(v)?Math.min(hi,Math.max(lo,Math.round(v/5)*5)):fallback;
+   return {transparency:clamp(value?.transparency,0,80,defaults.transparency),size:clamp(value?.size,70,130,defaults.size)};
+ }
+ let appearance={...defaults};
+ try{appearance=normalizeSettings(JSON.parse(localStorage.getItem(settingsKey)||"null"));}catch{}
+ const settingsButton=btn("⚙ 패드 설정","emu-pad-settings-button","터치 패드 투명도 및 크기 설정");
+ settingsButton.hidden=true;settingsButton.setAttribute("aria-expanded","false");settingsButton.setAttribute("aria-controls","emu-pad-settings");bar.append(settingsButton);
+ const panel=make("section","emu-pad-settings");panel.id="emu-pad-settings";panel.hidden=true;panel.setAttribute("aria-label","터치 패드 설정");
+ const panelHead=make("div","emu-pad-settings-head"),closeSettings=btn("닫기","emu-pad-settings-close");panelHead.append(make("strong","","터치 패드 설정"),closeSettings);
+ function range(label,name,min,max){
+   const row=make("label","emu-pad-range"),header=make("span","emu-pad-range-title"),out=make("output","emu-pad-value"),input=make("input");
+   input.type="range";input.min=String(min);input.max=String(max);input.step="5";input.id="emu-pad-"+name;input.setAttribute("aria-label",label);out.htmlFor=input.id;
+   header.append(make("span","",label),out);row.append(header,input);
+   input.addEventListener("input",()=>{appearance=normalizeSettings({...appearance,[name]:Number(input.value)});applyAppearance(true);});
+   return {row,input,out};
+ }
+ const opacityRange=range("투명도","transparency",0,80),sizeRange=range("크기","size",70,130),resetAppearance=btn("기본값 복원","emu-pad-settings-reset");
+ panel.append(panelHead,opacityRange.row,sizeRange.row,make("p","emu-pad-settings-note","투명도가 높을수록 버튼이 흐려집니다. PSP와 NDS 설정은 따로 저장됩니다."),resetAppearance);
+ function applyAppearance(save=false){
+   layer.style.setProperty("--emu-pad-opacity",String(1-appearance.transparency/100));
+   layer.style.setProperty("--emu-pad-scale",String(appearance.size/100));
+   opacityRange.input.value=String(appearance.transparency);opacityRange.out.textContent=appearance.transparency+"%";
+   sizeRange.input.value=String(appearance.size);sizeRange.out.textContent=appearance.size+"%";
+   if(save)try{localStorage.setItem(settingsKey,JSON.stringify(appearance));}catch{}
+ }
+ function showSettings(show){clear();panel.hidden=!show;settingsButton.setAttribute("aria-expanded",String(show));}
+ settingsButton.addEventListener("click",()=>{if(enabled)showSettings(panel.hidden);});
+ closeSettings.addEventListener("click",()=>{showSettings(false);settingsButton.focus();});
+ panel.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();showSettings(false);settingsButton.focus();}});
+ resetAppearance.addEventListener("click",()=>{appearance={...defaults};applyAppearance(true);});
+ applyAppearance();
  const left=make("div","emu-pad-left"),right=make("div","emu-pad-right"),mid=make("div","emu-pad-mid");
  const pointers=new Map(),sent=new Map();let manager=null,enabled=false,started=false;
  let preference=null;try{preference=localStorage.getItem(key);}catch{}
@@ -50,8 +84,8 @@
  const buttons=psp?[["△",9,"up","세모"],["□",1,"left","네모"],["○",8,"right","동그라미"],["×",0,"down","엑스"]]:[["X",9,"up"],["Y",1,"left"],["A",8,"right"],["B",0,"down"]];
  for(const [t,id,cls,label] of buttons)face.append(digital(t,id,"face "+cls,label));
  right.append(face);mid.append(digital("SELECT",2,"small"),digital("START",3,"small"));
- layer.append(shoulders,left,mid,right);wrap.append(layer,bar);
- function setEnabled(value,save=false){clear();enabled=!!value&&started&&!!manager;layer.hidden=!enabled;wrap.classList.toggle("emu-pad-on",enabled);toggle.setAttribute("aria-pressed",String(enabled));toggle.textContent=enabled?"터치 패드 끄기":"터치 패드 켜기";if(save)try{localStorage.setItem(key,value?"on":"off");}catch{}}
+ layer.append(shoulders,left,mid,right);wrap.append(layer,bar,panel);
+ function setEnabled(value,save=false){clear();enabled=!!value&&started&&!!manager;layer.hidden=!enabled;settingsButton.hidden=!enabled;if(!enabled)showSettings(false);wrap.classList.toggle("emu-pad-on",enabled);toggle.setAttribute("aria-pressed",String(enabled));toggle.textContent=enabled?"터치 패드 끄기":"터치 패드 켜기";if(save)try{localStorage.setItem(key,value?"on":"off");}catch{}}
  toggle.addEventListener("click",()=>{if(!manager)return;setEnabled(!enabled,true);});
  window.addEventListener("emu-game-start",()=>{
    started=true;manager=window.EJS_emulator?.gameManager;
