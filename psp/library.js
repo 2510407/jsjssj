@@ -18,9 +18,47 @@ async function removeFile(name){const dir=await directory();try{await dir.remove
 async function coverData(file){if(!file)return "";if(!file.type.startsWith("image/")||file.size>12*1024*1024)throw Error("표지는 12MB 이하 이미지 파일이어야 합니다.");const bitmap=await createImageBitmap(file);try{const canvas=document.createElement("canvas");const ratio=Math.min(1,360/bitmap.width,480/bitmap.height);canvas.width=Math.max(1,Math.round(bitmap.width*ratio));canvas.height=Math.max(1,Math.round(bitmap.height*ratio));const ctx=canvas.getContext("2d");ctx.fillStyle="#17171c";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);return canvas.toDataURL("image/jpeg",0.78);}finally{bitmap.close();}}
 function el(tag,cls,txt){const x=document.createElement(tag);if(cls)x.className=cls;if(txt!==undefined)x.textContent=txt;return x;}
 function button(label,fn,cls=""){const b=el("button",cls,label);b.type="button";b.disabled=busy;b.addEventListener("click",fn);return b;}
-function render(){const q=$("lib-search").value.trim().toLowerCase(),filter=$("lib-filter").value;const all=[...local.map(x=>({...x,source:"local"})),...cloud.map(x=>({...x,source:"cloud"}))];all.sort((a,b)=>(b.lastPlayed||0)-(a.lastPlayed||0)||a.title.localeCompare(b.title));const items=all.filter(x=>(filter==="all"||x.source===filter)&&x.title.toLowerCase().includes(q));$("lib-count").textContent=items.length+" / "+all.length+"개";const grid=$("lib-grid");grid.replaceChildren();$("lib-add").disabled=busy||!metadataOK;
+
+const STATS_KEY=KEY+"-stats";
+let armed=null,active=null,visibleSince=null;
+function readStats(){try{const data=JSON.parse(localStorage.getItem(STATS_KEY)||"{}");return data&&typeof data==="object"&&!Array.isArray(data)?data:{};}catch{return {};}}
+function statKey(g){return g.source+":"+g.id;}
+function gameStats(g,all=readStats()){const x=all[statKey(g)]||{};return {favorite:x.favorite===true,last:Math.max(Number(x.last)||0,Number(g.lastPlayed)||0),seconds:Math.max(0,Number(x.seconds)||0),count:Math.max(0,Number(x.count)||0)};}
+function mutateStats(key,fn){try{const data=readStats();data[key]=fn(data[key]||{});localStorage.setItem(STATS_KEY,JSON.stringify(data));return true;}catch{return false;}}
+function toggleFavorite(g){if(busy)return;const ok=mutateStats(statKey(g),x=>({...x,favorite:!x.favorite}));if(!ok)message("즐겨찾기를 저장하지 못했습니다. 브라우저 저장 공간을 확인하세요.",true);render();}
+function formatTime(s){const m=Math.floor(s/60);return m>=60?Math.floor(m/60)+"시간 "+m%60+"분":m>0?m+"분":s>0?"1분 미만":"0분";}
+function checkpoint(){if(!active||visibleSince===null)return;const now=performance.now(),seconds=Math.min(30,Math.max(0,(now-visibleSince)/1000));visibleSince=now;if(seconds>0)mutateStats(active,x=>({...x,seconds:(Number(x.seconds)||0)+seconds}));}
+function endSession(){checkpoint();active=null;armed=null;visibleSince=null;}
+window.addEventListener("emu-game-start",()=>{if(!armed||active)return;active=armed;armed=null;mutateStats(active,x=>({...x,last:Date.now(),count:(Number(x.count)||0)+1}));visibleSince=document.hidden?null:performance.now();});
+window.addEventListener("emu-game-exit",endSession);
+window.addEventListener("pagehide",()=>{checkpoint();visibleSince=null;});
+window.addEventListener("pageshow",()=>{if(active&&!document.hidden)visibleSince=performance.now();});
+document.addEventListener("visibilitychange",()=>{if(document.hidden){checkpoint();visibleSince=null;}else if(active)visibleSince=performance.now();});
+setInterval(checkpoint,15000);
+function setupStatsUI(){
+ const tools=$("lib-search").parentElement;
+ const select=el("select");select.id="lib-sort";select.setAttribute("aria-label","정렬");
+ for(const [value,label] of [["recent","최근 플레이순"],["name","제목순"],["time","플레이 시간순"],["size","용량순"],["added","최근 등록순"]]){const o=el("option","",label);o.value=value;select.append(o);}
+ try{const saved=localStorage.getItem(KEY+"-sort");if([...select.options].some(o=>o.value===saved))select.value=saved;}catch{}
+ select.onchange=()=>{try{localStorage.setItem(KEY+"-sort",select.value);}catch{}render();};
+ tools.insertBefore(select,$("lib-count"));
+ const row=el("div","lib-extra-tools"),fav=button("☆ 즐겨찾기만",()=>{favoriteOnly=!favoriteOnly;render();},"lib-favorites"),recent=button("▶ 최근 게임 실행",()=>{if(recentGame)play(recentGame);},"lib-recent");
+ fav.id="lib-favorites";recent.id="lib-recent";row.append(fav,recent);tools.after(row);
+ const summary=el("div","lib-summary");summary.id="lib-summary";row.after(summary);
+}
+let favoriteOnly=false,recentGame=null;
+
+function render(){const q=$("lib-search").value.trim().toLowerCase(),filter=$("lib-filter").value;const all=[...local.map(x=>({...x,source:"local"})),...cloud.map(x=>({...x,source:"cloud"}))];const stored=readStats();for(const g of all)g.stats=gameStats(g,stored);
+ const order=$("lib-sort")?.value||"recent",byName=(a,b)=>a.title.localeCompare(b.title,"ko");
+ const sorters={recent:(a,b)=>b.stats.last-a.stats.last,name:byName,time:(a,b)=>b.stats.seconds-a.stats.seconds,size:(a,b)=>(b.size||0)-(a.size||0),added:(a,b)=>(b.addedAt||0)-(a.addedAt||0)};
+ all.sort((a,b)=>Number(b.stats.favorite)-Number(a.stats.favorite)||(sorters[order]||sorters.recent)(a,b)||byName(a,b));
+ recentGame=all.filter(g=>g.stats.last>0).sort((a,b)=>b.stats.last-a.stats.last)[0]||null;
+ const fav=$("lib-favorites"),recent=$("lib-recent");fav.textContent=(favoriteOnly?"★":"☆")+" 즐겨찾기만";fav.setAttribute("aria-pressed",String(favoriteOnly));fav.disabled=busy;
+ recent.textContent=recentGame?"▶ "+recentGame.title+" 실행":"▶ 최근 게임 실행";recent.disabled=busy||!recentGame;
+ $("lib-summary").textContent="등록 "+all.length+"개 · 즐겨찾기 "+all.filter(g=>g.stats.favorite).length+"개 · 누적 "+formatTime(all.reduce((sum,g)=>sum+g.stats.seconds,0));
+ const items=all.filter(x=>(!favoriteOnly||x.stats.favorite)&&(filter==="all"||x.source===filter)&&x.title.toLowerCase().includes(q));$("lib-count").textContent=items.length+" / "+all.length+"개";const grid=$("lib-grid");grid.replaceChildren();$("lib-add").disabled=busy||!metadataOK;
 if(!items.length){const empty=el("div","lib-empty");empty.append(el("b","",all.length?"검색 결과 없음":"아직 등록된 게임이 없습니다."),el("span","",all.length?"검색어나 필터를 변경하세요.":"게임 등록에서 보유한 PSP 파일을 한 번 추가하세요."));grid.append(empty);return;}
-for(const g of items){const card=el("article","lib-card"),art=button("",()=>play(g),"lib-art");art.setAttribute("aria-label",g.title+" 플레이");art.append(el("strong","",g.title));if(g.cover){const img=el("img");img.alt="";img.loading="lazy";img.onerror=()=>img.remove();img.src=g.cover;art.append(img);}art.append(el("span","lib-platform","PSP"));const info=el("div","lib-card-info");info.append(el("h3","",g.title),el("p","",(g.source==="local"?"이 기기":"클라우드")+" · "+sizeText(g.size)));if(g.lastPlayed)info.append(el("p","","최근: "+new Date(g.lastPlayed).toLocaleDateString("ko-KR")));const actions=el("div","lib-card-actions");actions.append(button("▶ 플레이",()=>play(g),"lib-primary"));if(g.source==="local"){actions.append(button("편집",()=>openDialog(g)),button("삭제",()=>deleteGame(g)));}else actions.append(button("캐시 삭제",()=>deleteCache(g)));card.append(art,info,actions);grid.append(card);}}
+for(const g of items){const card=el("article","lib-card"),art=button("",()=>play(g),"lib-art");art.setAttribute("aria-label",g.title+" 플레이");art.append(el("strong","",g.title));if(g.cover){const img=el("img");img.alt="";img.loading="lazy";img.onerror=()=>img.remove();img.src=g.cover;art.append(img);}art.append(el("span","lib-platform","PSP"));const info=el("div","lib-card-info");info.append(el("h3","",g.title),el("p","",(g.source==="local"?"이 기기":"클라우드")+" · "+sizeText(g.size)));if(g.stats.last)info.append(el("p","","최근: "+new Date(g.stats.last).toLocaleDateString("ko-KR")));info.append(el("p","","플레이 "+formatTime(g.stats.seconds)+" · "+g.stats.count+"회"));const favBtn=button(g.stats.favorite?"★":"☆",()=>toggleFavorite(g),"lib-star");favBtn.setAttribute("aria-label",g.title+" 즐겨찾기");favBtn.setAttribute("aria-pressed",String(g.stats.favorite));const actions=el("div","lib-card-actions");actions.append(button("▶ 플레이",()=>play(g),"lib-primary"));if(g.source==="local"){actions.append(button("편집",()=>openDialog(g)),button("삭제",()=>deleteGame(g)));}else actions.append(button("캐시 삭제",()=>deleteCache(g)));card.append(art,favBtn,info,actions);grid.append(card);}}
 function setBusy(value){busy=value;render();$("lib-submit").disabled=value;$("lib-cancel").disabled=value;}
 function openDialog(game=null){if(busy)return;editing=game;$("lib-form").reset();$("lib-dialog-title").textContent=game?"게임 정보 편집":"게임 등록";$("lib-file").disabled=!!game;$("lib-file").required=!game;$("lib-title").value=game?.title||"";$("lib-submit").textContent=game?"저장":"등록";$("lib-form-note").textContent=game?"제목과 표지를 변경합니다. 기존 게임 파일은 유지됩니다.":"이 기기에 게임 파일을 저장합니다. 서버로 전송하지 않습니다.";$("lib-dialog").showModal();}
 $("lib-add").onclick=()=>openDialog();
@@ -35,8 +73,8 @@ function cacheKey(g){return "cloud-"+g.id+"-"+g.version;}
 async function deleteCache(g){if(busy)return;setBusy(true);try{await removeFile(cacheKey(g));message("클라우드 게임 캐시를 삭제했습니다.");}catch(e){message("캐시 삭제 실패: "+e.message,true);}finally{setBusy(false);storageInfo();}}
 async function cloudFile(g){const key=cacheKey(g);try{const cached=await getFile(key,g.filename);if(cached.size>0&&(!g.size||cached.size===g.size))return cached;await removeFile(key);}catch(e){if(e.name!=="NotFoundError")throw e;}
 message("클라우드 게임 데이터를 가져오는 중…");const response=await fetch(g.url,{credentials:"same-origin",cache:"no-store",redirect:"error"});if(!response.ok||!response.body)throw Error("서버 응답 "+response.status);const mime=(response.headers.get("content-type")||"").toLowerCase();if(mime.includes("text/html")||mime.includes("application/json"))throw Error("게임 파일 대신 로그인 또는 오류 페이지가 반환되었습니다.");const total=g.size||Number(response.headers.get("content-length"))||0;await writeStream(key,response.body,total);return getFile(key,g.filename);}
-async function play(g){if(busy)return;if(!window.PSPLite?.ready()){message("멀티스레드 준비 중이거나 브라우저에서 지원되지 않습니다. 아래 환경 상태를 확인하세요.",true);return;}setBusy(true);message("게임 파일 준비 중…");try{const file=g.source==="local"?await getFile(g.id,g.filename):await cloudFile(g);if(!file.size)throw Error("저장 파일이 비어 있습니다.");if(g.source==="local"&&file.size!==g.size)throw Error("저장 파일 크기가 달라졌습니다. 다시 등록하세요.");if(g.source==="local"){try{persist(local.map(x=>x.id===g.id?{...x,lastPlayed:Date.now()}:x));}catch{}}
-window.PSPLite.launch(file);}catch(e){message("실행 준비 실패: "+e.message,true);}finally{clearProgress();setBusy(false);storageInfo();}}
+async function play(g){if(busy)return;if(!window.PSPLite?.ready()){message("멀티스레드 준비 중이거나 브라우저에서 지원되지 않습니다. 아래 환경 상태를 확인하세요.",true);return;}setBusy(true);message("게임 파일 준비 중…");try{const file=g.source==="local"?await getFile(g.id,g.filename):await cloudFile(g);if(!file.size)throw Error("저장 파일이 비어 있습니다.");if(g.source==="local"&&file.size!==g.size)throw Error("저장 파일 크기가 달라졌습니다. 다시 등록하세요.");armed=statKey(g);
+window.PSPLite.launch(file);}catch(e){armed=null;message("실행 준비 실패: "+e.message,true);}finally{clearProgress();setBusy(false);storageInfo();}}
 async function catalogResponse(){
    const fallback=()=>fetch("./library.json",{cache:"no-store",credentials:"same-origin"});
    if(location.hostname.endsWith(".github.io"))return fallback();
@@ -49,5 +87,5 @@ async function catalogResponse(){
    }catch{return fallback();}
  }
  async function loadCloud(){try{const response=await catalogResponse();if(!response.ok){const error=await response.json().catch(()=>({}));throw Error(error.error||"HTTP "+response.status);}const data=await response.json();if(!Array.isArray(data.games))throw Error("목록 형식 오류");const ids=new Set();cloud=data.games.flatMap(x=>{try{if(!x||typeof x.id!=="string"||!/^[a-zA-Z0-9_-]{1,64}$/.test(x.id)||ids.has(x.id)||typeof x.version!=="string"||!/^[a-zA-Z0-9_-]{1,64}$/.test(x.version)||typeof x.title!=="string"||typeof x.filename!=="string"||!validName(x.filename)||typeof x.url!=="string")return [];const url=new URL(x.url,location.href);if(url.protocol!=="https:"||url.username||url.password)return [];let cover="";if(typeof x.cover==="string"&&x.cover){const c=new URL(x.cover,location.href);if(c.protocol==="https:")cover=c.href;}ids.add(x.id);return [{id:x.id,version:x.version,title:x.title,filename:x.filename,url:url.href,size:Number.isSafeInteger(x.size)&&x.size>0?x.size:0,cover}];}catch{return [];}});render();}catch(e){message("클라우드 목록 오류: "+e.message+" · 로컬 등록은 사용 가능합니다.",true);}}
-loadLocal();render();storageInfo();loadCloud();
+loadLocal();setupStatsUI();render();storageInfo();loadCloud();
 })();
