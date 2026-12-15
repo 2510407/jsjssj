@@ -139,11 +139,32 @@ async function b2Authorize(env){
   try{return {apiUrl:b2Origin(api.apiUrl),downloadUrl:b2Origin(api.downloadUrl),token:data.authorizationToken,bucket:env.B2_BUCKET_ID.trim()};}
   catch{throw new B2AuthError("endpoint","B2 API 서버 주소를 검증하지 못했습니다.");}
 }
+// Use the same Workers-compatible transport as the successful authorize call.
+async function b2StorageFetch(url,init,stage){
+  const u=new URL(url);
+  let response;
+  for(let attempt=0;attempt<2;attempt++){
+    try{
+      response=await fetch(u.href,{...init,redirect:"manual",...(stage==="download"?{}:{signal:AbortSignal.timeout(10000)}),cache:"no-store"});
+      break;
+    }catch(e){
+      if(attempt===1){
+        const timeout=e?.name==="TimeoutError"||e?.name==="AbortError";
+        throw new B2AuthError(stage+(timeout?"_timeout":"_network"),"B2 인증 성공 · "+stage+" 요청 "+(timeout?"시간 초과":"연결 실패")+" ("+u.hostname+")");
+      }
+    }
+  }
+  if([301,302,303,307,308].includes(response.status)){
+    // Never forward an account token to an unverified redirect destination.
+    if(response.body)await response.body.cancel().catch(()=>{});
+    throw new B2AuthError(stage+"_redirect","B2 인증 성공 · "+stage+" 서버 리디렉션 (HTTP "+response.status+", "+u.hostname+")");
+  }
+  return response;
+}
 async function b2List(auth,params){
   const u=new URL(auth.apiUrl+"/b2api/v4/b2_list_file_names");
-  let response;
-  try{response=await fetch(u,{method:"POST",headers:{Authorization:auth.token,"Content-Type":"application/json"},body:JSON.stringify({bucketId:auth.bucket,...params}),redirect:"error"});}
-  catch{throw new B2AuthError("list_network","B2 인증 성공 · 파일 목록 서버 연결 실패");}
+  for(const [k,v] of Object.entries({bucketId:auth.bucket,...params}))u.searchParams.set(k,String(v));
+  const response=await b2StorageFetch(u.href,{method:"GET",headers:{Authorization:auth.token,Accept:"application/json"}},"list");
   if(!response.ok){const data=await response.json().catch(()=>({}));const code=["bad_request","unauthorized","bad_auth_token","expired_auth_token","transaction_cap_exceeded","unsupported"].includes(data?.code)?data.code:"unknown";throw new B2AuthError("list_"+code,"B2 인증 성공 · 파일 목록 요청 실패 (HTTP "+response.status+", "+code+")");}
   try{return await response.json();}catch{throw new B2AuthError("list_schema","B2 인증 성공 · 파일 목록 응답 해석 실패");}
 }
@@ -177,7 +198,7 @@ async function b2Api(env,url,route,p){
   if(url.searchParams.get("version")!==await b2Version(f))return json({error:"파일이 변경되었습니다. 라이브러리를 새로고침하세요."},409);
   const download=new URL(auth.downloadUrl+"/b2api/v4/b2_download_file_by_id");
   download.searchParams.set("fileId",f.fileId);
-  const response=await fetch(download,{headers:{Authorization:auth.token,"Accept-Encoding":"identity"},redirect:"error"});
+  const response=await b2StorageFetch(download.href,{method:"GET",headers:{Authorization:auth.token,"Accept-Encoding":"identity"}},"download");
   if(!response.ok||!response.body)return json({error:"B2 다운로드 실패 ("+response.status+")"},502);
   if(response.headers.get("X-Bz-File-Id")!==f.fileId||Number(response.headers.get("Content-Length"))!==f.contentLength||!["","identity"].includes((response.headers.get("Content-Encoding")||"").toLowerCase())){
     await response.body.cancel();return json({error:"B2 파일 응답 정보 불일치"},502);
@@ -190,7 +211,7 @@ export async function onRequest({request,env}){
  try{
  if(route==="/api/status"&&method==="GET"){
   const present=name=>typeof env[name]==="string"&&env[name].trim().length>0;
-  return json({configured:!!provider(env)&&secretOK(env),provider:provider(env),authenticated:await authenticated(request,env),diagnostics:{revision:"b2-list-post-v5",B2_BUCKET_ID:present("B2_BUCKET_ID"),B2_KEY_ID:present("B2_KEY_ID"),B2_APPLICATION_KEY:present("B2_APPLICATION_KEY"),HUB_SECRET:present("HUB_SECRET"),HUB_SECRET_minimum_length:secretOK(env),legacy_application_id_present:present("B2_APPLICATION_ID")}});
+  return json({configured:!!provider(env)&&secretOK(env),provider:provider(env),authenticated:await authenticated(request,env),diagnostics:{revision:"b2-storage-transport-v6",B2_BUCKET_ID:present("B2_BUCKET_ID"),B2_KEY_ID:present("B2_KEY_ID"),B2_APPLICATION_KEY:present("B2_APPLICATION_KEY"),HUB_SECRET:present("HUB_SECRET"),HUB_SECRET_minimum_length:secretOK(env),legacy_application_id_present:present("B2_APPLICATION_ID")}});
  }
  if(route==="/api/login"||route==="/api/logout"){
   if(method!=="POST")return json({error:"Method not allowed"},405);
