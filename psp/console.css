@@ -54,8 +54,9 @@ body[data-platform] #gameWrap.emu-custom-input .ejs_virtualGamepad_parent{displa
 .emu-stick{width:var(--stick-size);height:var(--stick-size);position:relative;border-radius:50%;border:1px solid #c5d7ff88;background:radial-gradient(circle,#1b2a4bc9,#0d1526a8);box-shadow:inset 0 0 0 7px #ffffff10,0 2px 8px #0008}
 .emu-stick-knob{width:48%;height:48%;border-radius:50%;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:linear-gradient(145deg,#a1b2d7c9,#52678ecc);border:1px solid #e2eaff88;pointer-events:none}
 .emu-stick.is-pressed .emu-stick-knob{background:#b6d0ff}
-body[data-platform="nds"] .emu-pad-left .emu-stick{display:none} /* DS has a digital D-pad, not an analog stick. */
-body[data-platform="psp"] .emu-pad-left .emu-dpad{--pad-size:clamp(24px,4.2vw,37px)}
+/* DS stick sends digital directions, with the same compact D-pad layout as PSP. */
+body[data-platform="nds"] #gameWrap.emu-pad-on #game canvas{touch-action:none}
+body[data-platform] .emu-pad-left .emu-dpad{--pad-size:clamp(24px,4.2vw,37px)}
 @media(max-width:700px){body[data-platform] header{padding:12px 14px}body[data-platform] main{padding:16px 12px}body[data-platform] .lib-hero{gap:9px}body[data-platform] .lib-hero p{display:none}body[data-platform] .lib-card{flex-basis:clamp(106px,27vw,156px)}.emu-feature{min-height:245px;padding:22px}.emu-feature-content{max-width:100%}.emu-feature-art{inset:0 0 0 18%;width:82%;opacity:.6}.emu-feature-actions button{padding:9px 15px}.emu-feature-actions .lib-primary{min-width:120px}}
 @media(orientation:portrait){
  body[data-platform] #gameWrap.emu-pad-on:not(:fullscreen){display:flex;flex-direction:column;height:auto;min-height:0;max-height:none;aspect-ratio:auto;overflow:hidden}
@@ -65,11 +66,11 @@ body[data-platform="psp"] .emu-pad-left .emu-dpad{--pad-size:clamp(24px,4.2vw,37
  body[data-platform] #gameWrap.emu-pad-on:fullscreen #game{flex:1 1 0;min-height:0;height:auto}
  .emu-touch-layer{position:relative;inset:auto;width:100%;height:clamp(175px,48vw,255px);flex:none;background:linear-gradient(180deg,#121c30,#0c1422);--pad-size:clamp(28px,8.2vw,50px);--stick-size:clamp(59px,19vw,100px)}
  .emu-pad-left{left:8px;bottom:40px;gap:3px}.emu-pad-right{right:8px;bottom:40px}.emu-pad-mid{bottom:8px}.emu-shoulders{top:8px;left:8px;right:8px}
- body[data-platform="psp"] .emu-pad-left .emu-dpad{--pad-size:clamp(19px,5.5vw,30px)}
+ body[data-platform] .emu-pad-left .emu-dpad{--pad-size:clamp(19px,5.5vw,30px)}
 }
 @media(orientation:landscape) and (max-height:550px){
  .emu-touch-layer{--pad-size:clamp(24px,7.4vh,43px);--stick-size:clamp(60px,18vh,100px)}
  .emu-pad-left,.emu-pad-right{bottom:9px}.emu-pad-mid{bottom:5px}
- body[data-platform="psp"] .emu-pad-left .emu-dpad{--pad-size:clamp(20px,5.5vh,31px)}
+ body[data-platform] .emu-pad-left .emu-dpad{--pad-size:clamp(20px,5.5vh,31px)}
 }
 @media(prefers-reduced-motion:reduce){body[data-platform] .lib-card .lib-art{transition:none}}
