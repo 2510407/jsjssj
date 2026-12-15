@@ -88,14 +88,30 @@ function b2Origin(value){
   if(u.protocol!=="https:"||!u.hostname.endsWith(".backblazeb2.com")||u.username||u.password||u.port||u.pathname!=="/"||u.search||u.hash)throw Error("Invalid B2 endpoint");
   return u.origin;
 }
+class B2AuthError extends Error {
+ constructor(code,message){super(message);this.code=code;}
+}
 async function b2Authorize(env){
-  const response=await fetch("https://api.backblazeb2.com/b2api/v4/b2_authorize_account",{headers:{Authorization:"Basic "+btoa(env.B2_KEY_ID.trim()+":"+env.B2_APPLICATION_KEY.trim())},redirect:"error"});
-  if(!response.ok)throw Error("B2 authorization failed ("+response.status+")");
+  let response;
+  try{
+    response=await fetch("https://api.backblazeb2.com/b2api/v4/b2_authorize_account",{headers:{Authorization:"Basic "+btoa(env.B2_KEY_ID.trim()+":"+env.B2_APPLICATION_KEY.trim())},redirect:"error"});
+  }catch{throw new B2AuthError("network","B2 인증 서버에 연결할 수 없습니다.");}
+  if(!response.ok){
+    const body=await response.json().catch(()=>({}));
+    if(response.status===401)throw new B2AuthError("credentials","B2 인증 401: B2_KEY_ID와 B2_APPLICATION_KEY가 같은 키 쌍인지 확인하세요.");
+    if(response.status===403&&body.code==="transaction_cap_exceeded")throw new B2AuthError("cap","B2 무료 요청 한도 초과. Caps & Alerts를 확인하세요.");
+    throw new B2AuthError("upstream","B2 인증 서버 응답 오류 (HTTP "+response.status+").");
+  }
   const data=await response.json(),api=data.apiInfo?.storageApi,permissions=api?.allowed;
-  // Require a dedicated single-bucket application key, never a master key.
-  if(!Array.isArray(permissions?.buckets)||permissions.buckets.length!==1||permissions.buckets[0].id!==env.B2_BUCKET_ID.trim()||permissions.namePrefix||!permissions.capabilities?.includes("listFiles")||!permissions.capabilities?.includes("readFiles")||permissions.capabilities.some(c=>/^(write|delete|bypass)/.test(c)))throw Error("B2 read-only bucket key required");
-  if(typeof data.authorizationToken!=="string"||!data.authorizationToken)throw Error("B2 token missing");
-  return {apiUrl:b2Origin(api.apiUrl),downloadUrl:b2Origin(api.downloadUrl),token:data.authorizationToken,bucket:env.B2_BUCKET_ID.trim()};
+  if(!permissions||!Array.isArray(permissions.capabilities))throw new B2AuthError("schema","B2 인증 응답 형식을 확인할 수 없습니다.");
+  if(!Array.isArray(permissions.buckets)||permissions.buckets.length!==1)throw new B2AuthError("bucket_scope","B2 키가 단일 버킷으로 제한되지 않았습니다. 해당 버킷 전용 키를 생성하세요.");
+  if(permissions.buckets[0]?.id!==env.B2_BUCKET_ID.trim())throw new B2AuthError("bucket_mismatch","B2_BUCKET_ID와 Application Key에 지정한 버킷이 일치하지 않습니다.");
+  if(permissions.namePrefix)throw new B2AuthError("prefix","B2 Application Key의 File name prefix를 비워야 합니다.");
+  if(!permissions.capabilities.includes("listFiles")||!permissions.capabilities.includes("readFiles"))throw new B2AuthError("missing_permissions","B2 키에 파일 목록 및 읽기 권한이 필요합니다.");
+  if(permissions.capabilities.some(c=>/^(write|delete|bypass)/.test(c)))throw new B2AuthError("write_permissions","B2 키에 쓰기 또는 삭제 권한이 있습니다. Read Only 키를 생성하세요.");
+  if(typeof data.authorizationToken!=="string"||!data.authorizationToken)throw new B2AuthError("token","B2 인증 토큰이 누락되었습니다.");
+  try{return {apiUrl:b2Origin(api.apiUrl),downloadUrl:b2Origin(api.downloadUrl),token:data.authorizationToken,bucket:env.B2_BUCKET_ID.trim()};}
+  catch{throw new B2AuthError("endpoint","B2 API 서버 주소를 검증하지 못했습니다.");}
 }
 async function b2List(auth,params){
   const u=new URL(auth.apiUrl+"/b2api/v4/b2_list_file_names");
@@ -110,7 +126,7 @@ function validB2File(f,p,bucket){
 const b2Version=async f=>(await hash("b2:"+f.fileId+":"+f.contentLength)).slice(0,32);
 async function b2Api(env,url,route,p){
   let auth;
-  try{auth=await b2Authorize(env);}catch(e){return json({error:"B2 인증 실패. 버킷 ID와 읽기 전용 Application Key를 확인하세요."},502);}
+  try{auth=await b2Authorize(env);}catch(e){return json(e instanceof B2AuthError?{error:e.message,code:e.code}:{error:"B2 인증 응답 처리 실패",code:"unexpected"},502);}
   if(route==="/api/library"){
     let next="",games=[],pages=0;
     do{
@@ -147,7 +163,7 @@ export async function onRequest({request,env}){
  try{
  if(route==="/api/status"&&method==="GET"){
   const present=name=>typeof env[name]==="string"&&env[name].trim().length>0;
-  return json({configured:!!provider(env)&&secretOK(env),provider:provider(env),authenticated:await authenticated(request,env),diagnostics:{revision:"b2-config-check-v1",B2_BUCKET_ID:present("B2_BUCKET_ID"),B2_KEY_ID:present("B2_KEY_ID"),B2_APPLICATION_KEY:present("B2_APPLICATION_KEY"),HUB_SECRET:present("HUB_SECRET"),HUB_SECRET_minimum_length:secretOK(env),legacy_application_id_present:present("B2_APPLICATION_ID")}});
+  return json({configured:!!provider(env)&&secretOK(env),provider:provider(env),authenticated:await authenticated(request,env),diagnostics:{revision:"b2-auth-check-v2",B2_BUCKET_ID:present("B2_BUCKET_ID"),B2_KEY_ID:present("B2_KEY_ID"),B2_APPLICATION_KEY:present("B2_APPLICATION_KEY"),HUB_SECRET:present("HUB_SECRET"),HUB_SECRET_minimum_length:secretOK(env),legacy_application_id_present:present("B2_APPLICATION_ID")}});
  }
  if(route==="/api/login"||route==="/api/logout"){
   if(method!=="POST")return json({error:"Method not allowed"},405);
