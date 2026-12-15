@@ -145,7 +145,10 @@ async function b2Api(env,url,route,p){
 export async function onRequest({request,env}){
  const url=new URL(request.url), route=url.pathname.replace(/\/$/,""), method=request.method;
  try{
- if(route==="/api/status"&&method==="GET")return json({configured:!!provider(env)&&secretOK(env),provider:provider(env),authenticated:await authenticated(request,env)});
+ if(route==="/api/status"&&method==="GET"){
+  const present=name=>typeof env[name]==="string"&&env[name].trim().length>0;
+  return json({configured:!!provider(env)&&secretOK(env),provider:provider(env),authenticated:await authenticated(request,env),diagnostics:{revision:"b2-config-check-v1",B2_BUCKET_ID:present("B2_BUCKET_ID"),B2_KEY_ID:present("B2_KEY_ID"),B2_APPLICATION_KEY:present("B2_APPLICATION_KEY"),HUB_SECRET:present("HUB_SECRET"),HUB_SECRET_minimum_length:secretOK(env),legacy_application_id_present:present("B2_APPLICATION_ID")}});
+ }
  if(route==="/api/login"||route==="/api/logout"){
   if(method!=="POST")return json({error:"Method not allowed"},405);
   if(request.headers.get("Origin")!==url.origin)return json({error:"Origin denied"},403);
