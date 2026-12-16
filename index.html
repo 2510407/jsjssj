@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NDS Library</title>
-<link rel="stylesheet" href="./psp/library.css">
+<link rel="stylesheet" href="./psp/library.css?v=4">
 <style>.nds-core-settings{margin:16px 0;padding:12px 16px;border:1px solid #303036;border-radius:12px;background:#151519}.nds-core-settings label:first-child{margin-top:0}.nds-core-settings select{max-width:360px}</style>
 <style>
 :root{color-scheme:dark;font-family:system-ui,-apple-system,sans-serif;color:#f4f4f5;background:#09090b}
@@ -34,7 +34,7 @@ button,select{color:#f4f4f5;background:#27272a;border:1px solid #3f3f46;border-r
 <div id="lib-storage" class="muted"></div>
 <div id="lib-message" role="status" aria-live="polite"></div><progress id="lib-progress" hidden></progress>
 <div id="lib-grid" class="lib-grid"></div>
-<dialog id="lib-dialog"><form id="lib-form"><h2 id="lib-dialog-title">게임 등록</h2><label for="lib-file">게임 파일 (NDS / ZIP)</label><input type="file" id="lib-file" accept=".nds,.zip"><label for="lib-title">게임 제목</label><input id="lib-title" required maxlength="120" placeholder="포켓몬 블랙 2"><label for="lib-cover">표지 이미지 (선택)</label><input type="file" id="lib-cover" accept="image/*"><p class="muted" id="lib-form-note">게임 파일은 이 브라우저에 저장되며 서버로 전송되지 않습니다.</p><div class="lib-actions"><button type="button" id="lib-cancel">취소</button><button type="submit" class="lib-primary" id="lib-submit">등록</button></div></form></dialog>
+<dialog id="lib-dialog"><form id="lib-form"><h2 id="lib-dialog-title">게임 등록</h2><label for="lib-destination" id="lib-destination-label">저장 위치</label><select id="lib-destination"><option value="local">이 기기에 저장</option><option value="cloud">B2 클라우드에 업로드</option></select><label for="lib-file">게임 파일 (NDS / ZIP)</label><input type="file" id="lib-file" accept=".nds,.zip"><label for="lib-title">게임 제목</label><input id="lib-title" required maxlength="120" placeholder="포켓몬 블랙 2"><label for="lib-cover">표지 이미지 (선택)</label><input type="file" id="lib-cover" accept="image/*"><p class="muted" id="lib-form-note">게임 파일은 이 브라우저에 저장되며 서버로 전송되지 않습니다.</p><div class="lib-actions"><button type="button" id="lib-cancel">취소</button><button type="submit" class="lib-primary" id="lib-submit">등록</button></div></form></dialog>
 </section>
 <section id="setup">
 <div class="tag">NINTENDO DS / WEBASSEMBLY</div>
@@ -137,7 +137,7 @@ window.NDSLite={
   launch(file){if(!this.ready())throw new Error("코어 설정 또는 BIOS 파일을 확인하세요.");if(!file||!file.size||!/\.(nds|zip)$/i.test(file.name))throw new Error("올바른 NDS 또는 ZIP 파일이 아닙니다.");choose(file);if($("start").disabled)throw new Error("게임 파일을 실행할 수 없습니다.");$("start").click();}
 };
 </script>
-<script src="./nds/library.js?v=3" defer></script>
+<script src="./nds/library.js?v=4" defer></script>
 <script src="./psp/touch.js?v=4" defer></script>
 </body>
 </html>
