@@ -134,7 +134,17 @@ async function b2Authorize(env,write=false){
   if(permissions.buckets[0]?.id!==env.B2_BUCKET_ID.trim())throw new B2AuthError("bucket_mismatch","B2_BUCKET_ID와 Application Key에 지정한 버킷이 일치하지 않습니다.");
   if(permissions.namePrefix)throw new B2AuthError("prefix","B2 Application Key의 File name prefix를 비워야 합니다.");
   if(write){
-    if(!permissions.capabilities.includes("writeFiles")||permissions.capabilities.some(c=>/^(delete|bypass)/.test(c)||(c.startsWith("write")&&c!=="writeFiles")))throw new B2AuthError("upload_permissions","업로드 키는 해당 버킷의 Write Only 키로 설정하세요.");
+    // B2's browser-created Write Only key may bundle file deletion and bucket
+    // metadata permissions. Permit those on the *already validated single bucket*
+    // only; never allow account administration, bucket deletion, or governance bypass.
+    // The upload API exposes only explicitly allowlisted upload operations below.
+    const uploadCapabilities=new Set(["writeFiles","deleteFiles","writeBucketEncryption","writeBucketLifecycleRules","writeBucketLogging","writeBucketNotifications","writeBucketReplications"]);
+    if(!permissions.capabilities.includes("writeFiles"))throw new B2AuthError("upload_permissions","B2 업로드 키에 writeFiles 권한이 없습니다. 해당 버킷의 Write Only 키를 확인하세요.");
+    const denied=permissions.capabilities.filter(c=>typeof c!=="string"||(/^(write|delete|bypass)/.test(c)&&!uploadCapabilities.has(c)));
+    if(denied.length){
+      const names=denied.filter(c=>typeof c==="string"&&/^[A-Za-z0-9_]{1,80}$/.test(c)).slice(0,12).join(", ");
+      throw new B2AuthError("upload_permissions","B2 업로드 키에 허용되지 않는 관리 권한이 있습니다"+(names?" ("+names+")":"")+". 해당 버킷의 Write Only 키를 사용하세요.");
+    }
   }else{
     if(!permissions.capabilities.includes("listFiles")||!permissions.capabilities.includes("readFiles"))throw new B2AuthError("missing_permissions","B2 키에 파일 목록 및 읽기 권한이 필요합니다.");
     if(permissions.capabilities.some(c=>/^(write|delete|bypass)/.test(c)))throw new B2AuthError("write_permissions","B2 키에 쓰기 또는 삭제 권한이 있습니다. Read Only 키를 생성하세요.");
@@ -266,6 +276,7 @@ async function uploadRequest(url,init,stage){
  return data;
 }
 async function uploadCall(auth,operation,body){
+ if(!["b2_start_large_file","b2_get_upload_url","b2_get_upload_part_url","b2_list_parts","b2_finish_large_file","b2_cancel_large_file"].includes(operation))uploadFail(403,"upload_operation","허용되지 않는 업로드 작업입니다.");
  const url=new URL(auth.apiUrl+"/b2api/v4/"+operation);
  const headers={Authorization:auth.token,Accept:"application/json"};
  if(["b2_get_upload_url","b2_get_upload_part_url","b2_list_parts"].includes(operation)){
@@ -353,7 +364,7 @@ export async function onRequest({request,env}){
  try{
  if(route==="/api/status"&&method==="GET"){
   const present=name=>typeof env[name]==="string"&&env[name].trim().length>0;
-  return json({configured:!!provider(env)&&secretOK(env),provider:provider(env),authenticated:await authenticated(request,env),uploadConfigured:b2UploadConfigured(env)&&secretOK(env),diagnostics:{revision:"b2-multipart-upload-v1",B2_UPLOAD_KEY_ID:present("B2_UPLOAD_KEY_ID"),B2_UPLOAD_APPLICATION_KEY:present("B2_UPLOAD_APPLICATION_KEY"),B2_BUCKET_ID:present("B2_BUCKET_ID"),B2_KEY_ID:present("B2_KEY_ID"),B2_APPLICATION_KEY:present("B2_APPLICATION_KEY"),HUB_SECRET:present("HUB_SECRET"),HUB_SECRET_minimum_length:secretOK(env),legacy_application_id_present:present("B2_APPLICATION_ID")}});
+  return json({configured:!!provider(env)&&secretOK(env),provider:provider(env),authenticated:await authenticated(request,env),uploadConfigured:b2UploadConfigured(env)&&secretOK(env),diagnostics:{revision:"b2-multipart-upload-v2",B2_UPLOAD_KEY_ID:present("B2_UPLOAD_KEY_ID"),B2_UPLOAD_APPLICATION_KEY:present("B2_UPLOAD_APPLICATION_KEY"),B2_BUCKET_ID:present("B2_BUCKET_ID"),B2_KEY_ID:present("B2_KEY_ID"),B2_APPLICATION_KEY:present("B2_APPLICATION_KEY"),HUB_SECRET:present("HUB_SECRET"),HUB_SECRET_minimum_length:secretOK(env),legacy_application_id_present:present("B2_APPLICATION_ID")}});
  }
  if(route==="/api/login"||route==="/api/logout"){
   if(method!=="POST")return json({error:"Method not allowed"},405);
