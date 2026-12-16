@@ -115,8 +115,8 @@ async function b2AuthFetch(authorization){
  }
  throw new B2AuthError("redirect_loop","B2 인증 서버 리디렉션 횟수 초과");
 }
-async function b2Authorize(env){
-  const authorization=b2AuthHeader(env);
+async function b2Authorize(env,write=false){
+  const authorization=b2AuthHeader(write?{B2_KEY_ID:env.B2_UPLOAD_KEY_ID,B2_APPLICATION_KEY:env.B2_UPLOAD_APPLICATION_KEY}:env);
   const response=await b2AuthFetch(authorization);
   if(!response.ok){
     const body=await response.json().catch(()=>({}));
@@ -133,8 +133,12 @@ async function b2Authorize(env){
   if(!Array.isArray(permissions.buckets)||permissions.buckets.length!==1)throw new B2AuthError("bucket_scope","B2 키가 단일 버킷으로 제한되지 않았습니다. 해당 버킷 전용 키를 생성하세요.");
   if(permissions.buckets[0]?.id!==env.B2_BUCKET_ID.trim())throw new B2AuthError("bucket_mismatch","B2_BUCKET_ID와 Application Key에 지정한 버킷이 일치하지 않습니다.");
   if(permissions.namePrefix)throw new B2AuthError("prefix","B2 Application Key의 File name prefix를 비워야 합니다.");
-  if(!permissions.capabilities.includes("listFiles")||!permissions.capabilities.includes("readFiles"))throw new B2AuthError("missing_permissions","B2 키에 파일 목록 및 읽기 권한이 필요합니다.");
-  if(permissions.capabilities.some(c=>/^(write|delete|bypass)/.test(c)))throw new B2AuthError("write_permissions","B2 키에 쓰기 또는 삭제 권한이 있습니다. Read Only 키를 생성하세요.");
+  if(write){
+    if(!permissions.capabilities.includes("writeFiles")||permissions.capabilities.some(c=>/^(delete|bypass)/.test(c)||(c.startsWith("write")&&c!=="writeFiles")))throw new B2AuthError("upload_permissions","업로드 키는 해당 버킷의 Write Only 키로 설정하세요.");
+  }else{
+    if(!permissions.capabilities.includes("listFiles")||!permissions.capabilities.includes("readFiles"))throw new B2AuthError("missing_permissions","B2 키에 파일 목록 및 읽기 권한이 필요합니다.");
+    if(permissions.capabilities.some(c=>/^(write|delete|bypass)/.test(c)))throw new B2AuthError("write_permissions","B2 키에 쓰기 또는 삭제 권한이 있습니다. Read Only 키를 생성하세요.");
+  }
   if(typeof data.authorizationToken!=="string"||!data.authorizationToken)throw new B2AuthError("token","B2 인증 토큰이 누락되었습니다.");
   try{return {apiUrl:b2Origin(api.apiUrl),downloadUrl:b2Origin(api.downloadUrl),token:data.authorizationToken,bucket:env.B2_BUCKET_ID.trim()};}
   catch{throw new B2AuthError("endpoint","B2 API 서버 주소를 검증하지 못했습니다.");}
@@ -183,7 +187,7 @@ async function b2Api(env,url,route,p){
       for(const f of data.files||[]){
         if(!validB2File(f,p,auth.bucket))continue;
         const filename=f.fileName.split("/").pop(),id=(await hash("b2:"+auth.bucket+":"+f.fileName)).slice(0,32),version=await b2Version(f);
-        games.push({id,version,title:filename.replace(/\.[^.]+$/,""),filename,size:f.contentLength,url:"/api/rom?platform="+p+"&key="+encodeURIComponent(f.fileName)+"&version="+version});
+        games.push({id,version,title:typeof f.fileInfo?.title==="string"&&f.fileInfo.title.length<=120&&f.fileInfo.title.trim()?f.fileInfo.title:filename.replace(/\.[^.]+$/,""),filename,size:f.contentLength,url:"/api/rom?platform="+p+"&key="+encodeURIComponent(f.fileName)+"&version="+version});
       }
       const previous=next;next=data.nextFileName||"";
       if(next&&next===previous)throw Error("B2 pagination error");
@@ -206,12 +210,150 @@ async function b2Api(env,url,route,p){
   return new Response(response.body,{headers:{"Content-Type":"application/octet-stream","Content-Length":String(f.contentLength),"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Cross-Origin-Resource-Policy":"same-origin"}});
 }
 
+// Keep the read-only catalog key separate from the bucket-scoped upload key.
+// The browser sends only bounded parts and receives no B2 credentials or upload URLs.
+const UPLOAD_PART=20*1024*1024,UPLOAD_MAX=8*1024*1024*1024;
+const b2UploadConfigured=env=>b2Configured(env)&&[env.B2_UPLOAD_KEY_ID,env.B2_UPLOAD_APPLICATION_KEY].every(x=>typeof x==="string"&&x.trim())&&env.B2_UPLOAD_KEY_ID.trim()!==env.B2_KEY_ID.trim();
+class UploadError extends Error{
+ constructor(status,code,message){super(message);this.status=status;this.code=code;}
+}
+const uploadFail=(status,code,message)=>{throw new UploadError(status,code,message);};
+const sessionCookie=r=>(r.headers.get("Cookie")||"").split(";").map(s=>s.trim()).find(s=>s.startsWith(cookieName+"="))||"";
+const uploadName=(p,n)=>typeof n==="string"&&n.length<=240&&n.trim()===n&&!/[\/\\\x00-\x1f\x7f]/.test(n)&&validKey(p,p+"/"+n)&&enc.encode(n).length<=600;
+const uploadTitle=t=>typeof t==="string"&&t.trim().length>0&&t.length<=120&&!/[\x00-\x1f\x7f]/.test(t);
+const partCount=size=>Math.ceil(size/UPLOAD_PART);
+const expectedPart=(s,n)=>Math.min(UPLOAD_PART,s.size-(n-1)*UPLOAD_PART);
+async function readBounded(request,max,exact=false){
+ const declared=request.headers.get("Content-Length");
+ if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max||(exact&&Number(declared)!==max)))uploadFail(413,"upload_size","요청 데이터 크기가 올바르지 않습니다.");
+ const reader=request.body?.getReader();
+ if(!reader)uploadFail(400,"upload_body","데이터가 없습니다.");
+ const bytes=new Uint8Array(max);let offset=0;
+ try{
+  while(true){const {done,value}=await reader.read();if(done)break;if(offset+value.byteLength>max){await reader.cancel();uploadFail(413,"upload_size","요청 크기 제한을 초과했습니다.");}bytes.set(value,offset);offset+=value.byteLength;}
+ }finally{reader.releaseLock();}
+ if(exact&&offset!==max)uploadFail(400,"upload_size","분할 파일의 실제 크기가 다릅니다.");
+ return bytes.subarray(0,offset);
+}
+async function uploadJson(request){
+ const bytes=await readBounded(request,65536);
+ try{return JSON.parse(new TextDecoder().decode(bytes));}catch{uploadFail(400,"upload_json","잘못된 업로드 요청입니다.");}
+}
+async function uploadTicket(s,request,env){
+ const value=b64url(enc.encode(JSON.stringify(s)));
+ return value+"."+await hmac(env.HUB_SECRET,"upload:"+sessionCookie(request)+":"+value);
+}
+async function verifyUploadTicket(request,env,p){
+ const token=request.headers.get("X-EMU-Upload")||"";
+ const [value,sig,...extra]=token.split(".");
+ if(extra.length||token.length>8192||!/^[A-Za-z0-9_-]+$/.test(value||"")||!/^[a-f0-9]{64}$/.test(sig||"")||!equal(sig,await hmac(env.HUB_SECRET,"upload:"+sessionCookie(request)+":"+value)))uploadFail(403,"upload_ticket","업로드 세션이 유효하지 않습니다. 다시 등록하세요.");
+ let s;
+ try{s=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(value.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0))));}catch{uploadFail(403,"upload_ticket","업로드 세션을 읽을 수 없습니다.");}
+ if(s?.p!==p||s.bucket!==env.B2_BUCKET_ID.trim()||s.exp<=Date.now()||!validKey(p,s.key)||!Number.isSafeInteger(s.size)||s.size<1||s.size>UPLOAD_MAX||!uploadTitle(s.title)||typeof s.fileId!=="string"||(partCount(s.size)>1)!==!!s.fileId)uploadFail(403,"upload_ticket","업로드 세션이 만료되었거나 유효하지 않습니다.");
+ return s;
+}
+async function uploadRequest(url,init,stage){
+ const u=new URL(url);
+ if(u.protocol!=="https:"||!(u.hostname.endsWith(".backblazeb2.com")||/^pod-[a-z0-9-]+\.backblaze\.com$/.test(u.hostname))||u.username||u.password||u.port||u.hash)uploadFail(502,"upload_endpoint","B2 업로드 서버 주소가 올바르지 않습니다.");
+ let response;
+ try{response=await fetch(u.href,{...init,redirect:"manual",cache:"no-store",signal:AbortSignal.timeout(180000)});}catch{uploadFail(502,"upload_network","B2 "+stage+" 연결 실패. 잠시 후 재시도하세요.");}
+ const data=await response.json().catch(()=>null);
+ if(!response.ok){
+  const code=typeof data?.code==="string"&&/^[a-z0-9_]{1,50}$/.test(data.code)?data.code:"unknown";
+  uploadFail(response.status===429?429:response.status===403&&code==="transaction_cap_exceeded"?403:502,"upload_"+code,"B2 "+stage+" 실패 (HTTP "+response.status+", "+code+")");
+ }
+ if(!data||typeof data!=="object")uploadFail(502,"upload_schema","B2 "+stage+" 응답 형식 오류");
+ return data;
+}
+async function uploadCall(auth,operation,body){
+ const url=new URL(auth.apiUrl+"/b2api/v4/"+operation);
+ const headers={Authorization:auth.token,Accept:"application/json"};
+ if(["b2_get_upload_url","b2_get_upload_part_url","b2_list_parts"].includes(operation)){
+  for(const [key,value] of Object.entries(body))url.searchParams.set(key,String(value));
+  return uploadRequest(url.href,{method:"GET",headers},operation);
+ }
+ return uploadRequest(url.href,{method:"POST",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify(body)},operation);
+}
+function uploadComplete(f,s){
+ return validB2File(f,s.p,s.bucket)&&f.fileName===s.key&&f.contentLength===s.size&&(!s.fileId||f.fileId===s.fileId);
+}
+async function findUploaded(env,s){
+ const readAuth=await b2Authorize(env);
+ const result=await b2List(readAuth,{prefix:s.key,startFileName:s.key,maxFileCount:1});
+ return result.files?.find(f=>uploadComplete(f,s))||null;
+}
+async function uploadApi(request,env,url,route){
+ if(request.method!=="POST")return json({error:"Method not allowed"},405);
+ if(request.headers.get("Origin")!==url.origin)return json({error:"Origin denied"},403);
+ if(!await authenticated(request,env))return json({error:"로그인 필요",code:"login_required"},401);
+ if(!b2UploadConfigured(env))return json({error:"B2 업로드 전용 키가 설정되지 않았습니다.",code:"upload_unconfigured"},503);
+ const p=url.searchParams.get("platform");
+ if(!validPlatform(p))return json({error:"Invalid platform"},400);
+ if(!["/api/upload/start","/api/upload/part","/api/upload/finish","/api/upload/cancel"].includes(route))return json({error:"Not found"},404);
+ if(route.endsWith("/start")){
+  const data=await uploadJson(request),{filename,size,title}=data||{};
+  if(!uploadName(p,filename)||!uploadTitle(title)||!Number.isSafeInteger(size)||size<1||size>UPLOAD_MAX)return json({error:"지원하는 게임 파일 및 제목을 확인하세요. 최대 8GiB입니다."},400);
+  // UUID folder preserves the original ROM filename and prevents collisions with existing games.
+  const auth=await b2Authorize(env,true);
+  await b2Authorize(env); // ensure the read-only catalog can also access the bucket
+  const s={p,bucket:auth.bucket,key:p+"/"+crypto.randomUUID()+"/"+filename,title,size,fileId:"",exp:Date.now()+6*3600000};
+  if(partCount(size)>1){
+   const result=await uploadCall(auth,"b2_start_large_file",{bucketId:s.bucket,fileName:s.key,contentType:"application/octet-stream",fileInfo:{title}});
+   if(typeof result.fileId!=="string"||!result.fileId||result.fileName!==s.key||result.bucketId!==s.bucket)uploadFail(502,"upload_start_schema","B2 대용량 파일 시작 응답 오류");
+   s.fileId=result.fileId;
+  }
+  return json({ticket:await uploadTicket(s,request,env),partSize:UPLOAD_PART,parts:partCount(size)});
+ }
+ const s=await verifyUploadTicket(request,env,p);
+ if(route.endsWith("/cancel")){
+  if(s.fileId){
+   const auth=await b2Authorize(env,true);
+   await uploadCall(auth,"b2_cancel_large_file",{fileId:s.fileId});
+  }
+  return json({ok:true});
+ }
+ if(route.endsWith("/part")){
+  const n=Number(url.searchParams.get("part"));
+  if(!Number.isInteger(n)||n<1||n>partCount(s.size))return json({error:"잘못된 분할 번호"},400);
+  const bytes=await readBounded(request,expectedPart(s,n),true);
+  const sha1=hex(await crypto.subtle.digest("SHA-1",bytes));
+  // A retry of the final small-file request must not create another version.
+  if(!s.fileId){const done=await findUploaded(env,s);if(done){if(done.contentSha1!==sha1)uploadFail(409,"upload_conflict","이미 등록된 파일과 데이터가 다릅니다.");return json({ok:true,sha1,completed:true});}}
+  const auth=await b2Authorize(env,true);
+  const target=s.fileId?await uploadCall(auth,"b2_get_upload_part_url",{fileId:s.fileId}):await uploadCall(auth,"b2_get_upload_url",{bucketId:s.bucket});
+  if(typeof target.uploadUrl!=="string"||typeof target.authorizationToken!=="string"||(s.fileId?target.fileId!==s.fileId:target.bucketId!==s.bucket))uploadFail(502,"upload_url","B2 업로드 주소 응답 오류");
+  const headers={Authorization:target.authorizationToken,"Content-Type":"application/octet-stream","Content-Length":String(bytes.byteLength),"X-Bz-Content-Sha1":sha1};
+  if(s.fileId)headers["X-Bz-Part-Number"]=String(n);
+  else{headers["X-Bz-File-Name"]=encodeURIComponent(s.key);headers["X-Bz-Info-title"]=encodeURIComponent(s.title);}
+  const result=await uploadRequest(target.uploadUrl,{method:"POST",headers,body:bytes},s.fileId?"분할 업로드":"파일 업로드");
+  if(typeof result.contentLength==="string"&&/^\d+$/.test(result.contentLength))result.contentLength=Number(result.contentLength);
+  if(result.contentSha1!==sha1||result.contentLength!==bytes.byteLength||(s.fileId?(result.fileId!==s.fileId||result.partNumber!==n):!uploadComplete(result,s)))uploadFail(502,"upload_integrity","B2 업로드 데이터 검증 실패");
+  return json({ok:true,sha1,completed:!s.fileId});
+ }
+ if(route.endsWith("/finish")){
+  const data=await uploadJson(request),sha=data?.sha1;
+  if(!Array.isArray(sha)||sha.length!==partCount(s.size)||sha.some(x=>typeof x!=="string"||!/^[a-f0-9]{40}$/.test(x)))return json({error:"분할 파일 체크섬이 올바르지 않습니다."},400);
+  const existing=await findUploaded(env,s);
+  if(existing){
+   if(!s.fileId&&existing.contentSha1!==sha[0])uploadFail(409,"upload_conflict","이미 등록된 파일과 데이터가 다릅니다.");
+   return json({ok:true});
+  }
+  if(!s.fileId)uploadFail(409,"upload_incomplete","파일 업로드가 완료되지 않았습니다.");
+  const auth=await b2Authorize(env,true);
+  const listed=await uploadCall(auth,"b2_list_parts",{fileId:s.fileId,startPartNumber:1,maxPartCount:1000});
+  if(listed.nextPartNumber||!Array.isArray(listed.parts)||listed.parts.length!==sha.length||listed.parts.some((part,i)=>part.partNumber!==i+1||part.contentLength!==expectedPart(s,i+1)||part.contentSha1!==sha[i]))uploadFail(409,"upload_incomplete","업로드된 분할 파일이 누락되었거나 일치하지 않습니다.");
+  const done=await uploadCall(auth,"b2_finish_large_file",{fileId:s.fileId,partSha1Array:sha});
+  if(!uploadComplete(done,s))uploadFail(502,"upload_integrity","완성된 B2 파일 정보 검증 실패");
+  return json({ok:true});
+ }
+}
+
 export async function onRequest({request,env}){
  const url=new URL(request.url), route=url.pathname.replace(/\/$/,""), method=request.method;
  try{
  if(route==="/api/status"&&method==="GET"){
   const present=name=>typeof env[name]==="string"&&env[name].trim().length>0;
-  return json({configured:!!provider(env)&&secretOK(env),provider:provider(env),authenticated:await authenticated(request,env),diagnostics:{revision:"b2-storage-transport-v6",B2_BUCKET_ID:present("B2_BUCKET_ID"),B2_KEY_ID:present("B2_KEY_ID"),B2_APPLICATION_KEY:present("B2_APPLICATION_KEY"),HUB_SECRET:present("HUB_SECRET"),HUB_SECRET_minimum_length:secretOK(env),legacy_application_id_present:present("B2_APPLICATION_ID")}});
+  return json({configured:!!provider(env)&&secretOK(env),provider:provider(env),authenticated:await authenticated(request,env),uploadConfigured:b2UploadConfigured(env)&&secretOK(env),diagnostics:{revision:"b2-multipart-upload-v1",B2_UPLOAD_KEY_ID:present("B2_UPLOAD_KEY_ID"),B2_UPLOAD_APPLICATION_KEY:present("B2_UPLOAD_APPLICATION_KEY"),B2_BUCKET_ID:present("B2_BUCKET_ID"),B2_KEY_ID:present("B2_KEY_ID"),B2_APPLICATION_KEY:present("B2_APPLICATION_KEY"),HUB_SECRET:present("HUB_SECRET"),HUB_SECRET_minimum_length:secretOK(env),legacy_application_id_present:present("B2_APPLICATION_ID")}});
  }
  if(route==="/api/login"||route==="/api/logout"){
   if(method!=="POST")return json({error:"Method not allowed"},405);
@@ -225,6 +367,7 @@ export async function onRequest({request,env}){
   const body=Math.floor(Date.now()/1000+86400)+"."+crypto.randomUUID();const sig=await hmac(env.HUB_SECRET,"session:"+body);
   return json({ok:true},200,{"Set-Cookie":cookieName+"="+body+"."+sig+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=86400"});
  }
+ if(route.startsWith("/api/upload/"))return await uploadApi(request,env,url,route);
  if(!["/api/library","/api/rom"].includes(route))return json({error:"Not found"},404);
  if(method!=="GET")return json({error:"Method not allowed"},405);
  if(!provider(env)||!secretOK(env))return json({error:"클라우드 미설정"},503);
@@ -249,5 +392,6 @@ export async function onRequest({request,env}){
  const object=await env.GAMES.get(key,{onlyIf:{etagMatches:head.etag}});
  if(!object||!object.body)return json({error:"파일이 변경되었습니다."},409);
  return new Response(object.body,{headers:{"Content-Type":"application/octet-stream","Content-Length":String(object.size),"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Cross-Origin-Resource-Policy":"same-origin","ETag":object.httpEtag}});
- }catch(e){return e instanceof B2AuthError?json({error:e.message,code:e.code},502):json({error:"서버 요청 실패",code:"unexpected_server"},500);}
+ }catch(e){return e instanceof UploadError?json({error:e.message,code:e.code},e.status):e instanceof B2AuthError?json({error:e.message,code:e.code},502):json({error:"서버 요청 실패",code:"unexpected_server"},500);}
 }
+
