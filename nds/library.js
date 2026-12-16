@@ -78,7 +78,7 @@ function refreshFeature(g){
    const stats=gameStats(g);content.append(el("p","",(g.source==="local"?"이 기기":"클라우드")+" · "+sizeText(g.size)+" · 플레이 "+formatTime(stats.seconds)+" · "+stats.count+"회"));
    if(stats.last)content.append(el("p","","최근 실행 "+new Date(stats.last).toLocaleDateString("ko-KR")));
    actions.append(button("▶ 플레이",()=>play(g),"lib-primary"),button(stats.favorite?"★ 즐겨찾기 해제":"☆ 즐겨찾기",()=>toggleFavorite(g)));
-   if(g.source==="local")actions.append(button("게임 정보 편집",()=>openDialog(g)),button("삭제",()=>deleteGame(g)));else actions.append(button("캐시 삭제",()=>deleteCache(g)));
+   if(g.source==="local")actions.append(button("게임 정보 편집",()=>openDialog(g)),button("클라우드 복사",()=>copyToCloud(g)),button("삭제",()=>deleteGame(g)));else actions.append(button("캐시 삭제",()=>deleteCache(g)));
  }else{
    content.append(el("p","","게임을 등록하면 이곳에 게임 정보와 실행 버튼이 표시됩니다."));
    const add=button("＋ 게임 등록",()=>openDialog(),"lib-primary");add.disabled=busy||!metadataOK;actions.append(add);
@@ -98,14 +98,14 @@ function render(){const q=$("lib-search").value.trim().toLowerCase(),filter=$("l
 if(!items.length){const empty=el("div","lib-empty");empty.append(el("b","",all.length?"검색 결과 없음":"아직 등록된 게임이 없습니다."),el("span","",all.length?"검색어나 필터를 변경하세요.":"게임 등록에서 보유한 NDS 파일을 한 번 추가하세요."));grid.append(empty);selectGame(null);return;}
 for(const g of items){const card=el("article","lib-card"),art=button("",()=>selectGame(g),"lib-art");card.dataset.gameKey=statKey(g);art.setAttribute("aria-label",g.title+" 선택");art.setAttribute("aria-pressed","false");art.addEventListener("dblclick",()=>play(g));art.append(el("strong","",g.title));if(g.cover){const img=el("img");img.alt="";img.loading="lazy";img.onerror=()=>img.remove();img.src=g.cover;art.append(img);}art.append(el("span","lib-platform","NDS"));const info=el("div","lib-card-info");info.append(el("h3","",g.title),el("p","",(g.source==="local"?"이 기기":"클라우드")+" · "+sizeText(g.size)));if(g.stats.last)info.append(el("p","","최근: "+new Date(g.stats.last).toLocaleDateString("ko-KR")));info.append(el("p","","플레이 "+formatTime(g.stats.seconds)+" · "+g.stats.count+"회"));const favBtn=button(g.stats.favorite?"★":"☆",()=>toggleFavorite(g),"lib-star");favBtn.setAttribute("aria-label",g.title+" 즐겨찾기");favBtn.setAttribute("aria-pressed",String(g.stats.favorite));const actions=el("div","lib-card-actions");actions.append(button("▶ 플레이",()=>play(g),"lib-primary"));if(g.source==="local"){actions.append(button("편집",()=>openDialog(g)),button("삭제",()=>deleteGame(g)));}else actions.append(button("캐시 삭제",()=>deleteCache(g)));card.append(art,favBtn,info,actions);grid.append(card);}grid.scrollLeft=oldScroll;selectGame(items.find(g=>statKey(g)===selectedKey)||items[0]||null);}
 function setBusy(value){busy=value;render();$("lib-submit").disabled=value;$("lib-cancel").disabled=value;}
-function openDialog(game=null){if(busy)return;editing=game;$("lib-form").reset();$("lib-dialog-title").textContent=game?"게임 정보 편집":"게임 등록";$("lib-file").disabled=!!game;$("lib-file").required=!game;$("lib-title").value=game?.title||"";$("lib-submit").textContent=game?"저장":"등록";$("lib-form-note").textContent=game?"제목과 표지를 변경합니다. 기존 게임 파일은 유지됩니다.":"이 기기에 게임 파일을 저장합니다. 서버로 전송하지 않습니다.";$("lib-dialog").showModal();}
+function openDialog(game=null){if(busy)return;editing=game;$("lib-form").reset();$("lib-dialog-title").textContent=game?"게임 정보 편집":"게임 등록";$("lib-file").disabled=!!game;$("lib-file").required=!game;$("lib-title").value=game?.title||"";$("lib-submit").textContent=game?"저장":"등록";updateDestination();$("lib-dialog").showModal();}
 $("lib-add").onclick=()=>openDialog();
 $("lib-cancel").onclick=()=>{if(!busy)$("lib-dialog").close();};
 $("lib-dialog").addEventListener("cancel",e=>{if(busy)e.preventDefault();});
 $("lib-file").onchange=()=>{const f=$("lib-file").files[0];if(f&&!$("lib-title").value)$("lib-title").value=f.name.replace(/\.[^.]+$/,"").slice(0,120);};
 $("lib-search").oninput=render;$("lib-filter").onchange=render;
-$("lib-form").addEventListener("submit",async e=>{e.preventDefault();if(busy||!metadataOK)return;const file=$("lib-file").files[0],title=$("lib-title").value.trim(),cover=$("lib-cover").files[0];if(!title)return;if(!editing&&(!file||!validName(file.name)||!file.size)){message("올바른 NDS, ZIP 파일을 선택하세요.",true);return;}
-setBusy(true);$("lib-dialog").close();let created=null;try{const image=cover?await coverData(cover):editing?.cover||"";if(editing){persist(local.map(g=>g.id===editing.id?{...g,title,cover:image}:g));message("게임 정보를 변경했습니다.");}else{if(!navigator.storage?.getDirectory)throw Error("이 브라우저는 OPFS 저장소를 지원하지 않습니다. 일회성 실행을 이용하세요.");try{await navigator.storage.persist();}catch{}const estimate=await navigator.storage.estimate().catch(()=>({}));if(Number.isFinite(estimate.quota)&&Number.isFinite(estimate.usage)&&estimate.quota-estimate.usage<file.size)throw Error("저장 공간이 부족합니다.");created=crypto.randomUUID();message("게임 파일을 이 기기에 저장 중…");await writeStream(created,file.stream(),file.size);persist([...local,{id:created,title,filename:file.name,size:file.size,cover:image,addedAt:Date.now()}]);created=null;message("게임 등록 완료. 이제부터 표지를 눌러 실행할 수 있습니다.");}}catch(e){if(created)await removeFile(created).catch(()=>{});message("등록 실패: "+e.message,true);}finally{editing=null;clearProgress();setBusy(false);storageInfo();}});
+$("lib-form").addEventListener("submit",async e=>{e.preventDefault();if(busy||!metadataOK)return;const file=$("lib-file").files[0],title=$("lib-title").value.trim(),cover=$("lib-cover").files[0],cloudMode=!editing&&$("lib-destination").value==="cloud";if(!title)return;if(!editing&&(!file||!validName(file.name)||!file.size)){message("올바른 NDS, ZIP 파일을 선택하세요.",true);return;}
+setBusy(true);$("lib-dialog").close();let created=null;try{if(cloudMode){await uploadCloud(file,title);return;}const image=cover?await coverData(cover):editing?.cover||"";if(editing){persist(local.map(g=>g.id===editing.id?{...g,title,cover:image}:g));message("게임 정보를 변경했습니다.");}else{if(!navigator.storage?.getDirectory)throw Error("이 브라우저는 OPFS 저장소를 지원하지 않습니다. 일회성 실행을 이용하세요.");try{await navigator.storage.persist();}catch{}const estimate=await navigator.storage.estimate().catch(()=>({}));if(Number.isFinite(estimate.quota)&&Number.isFinite(estimate.usage)&&estimate.quota-estimate.usage<file.size)throw Error("저장 공간이 부족합니다.");created=crypto.randomUUID();message("게임 파일을 이 기기에 저장 중…");await writeStream(created,file.stream(),file.size);persist([...local,{id:created,title,filename:file.name,size:file.size,cover:image,addedAt:Date.now()}]);created=null;message("게임 등록 완료. 이제부터 표지를 눌러 실행할 수 있습니다.");}}catch(e){if(created)await removeFile(created).catch(()=>{});message("등록 실패: "+e.message,true);}finally{editing=null;clearProgress();setBusy(false);storageInfo();}});
 async function deleteGame(g){if(busy||!confirm(g.title+"의 등록 파일을 삭제할까요? 에뮬레이터 세이브는 삭제하지 않습니다."))return;setBusy(true);try{await removeFile(g.id);persist(local.filter(x=>x.id!==g.id));message("게임을 삭제했습니다.");}catch(e){message("삭제 실패: "+e.message,true);}finally{setBusy(false);storageInfo();}}
 function cacheKey(g){return "cloud-"+g.id+"-"+g.version;}
 async function deleteCache(g){if(busy)return;setBusy(true);try{await removeFile(cacheKey(g));message("클라우드 게임 캐시를 삭제했습니다.");}catch(e){message("캐시 삭제 실패: "+e.message,true);}finally{setBusy(false);storageInfo();}}
@@ -124,6 +124,72 @@ async function catalogResponse(){
      return response;
    }catch{return fallback();}
  }
- async function loadCloud(){try{const response=await catalogResponse();if(!response.ok){const error=await response.json().catch(()=>({}));throw Error(error.error||"HTTP "+response.status);}const data=await response.json();if(!Array.isArray(data.games))throw Error("목록 형식 오류");const ids=new Set();cloud=data.games.flatMap(x=>{try{if(!x||typeof x.id!=="string"||!/^[a-zA-Z0-9_-]{1,64}$/.test(x.id)||ids.has(x.id)||typeof x.version!=="string"||!/^[a-zA-Z0-9_-]{1,64}$/.test(x.version)||typeof x.title!=="string"||typeof x.filename!=="string"||!validName(x.filename)||typeof x.url!=="string")return [];const url=new URL(x.url,location.href);if(url.protocol!=="https:"||url.username||url.password)return [];let cover="";if(typeof x.cover==="string"&&x.cover){const c=new URL(x.cover,location.href);if(c.protocol==="https:")cover=c.href;}ids.add(x.id);return [{id:x.id,version:x.version,title:x.title,filename:x.filename,url:url.href,size:Number.isSafeInteger(x.size)&&x.size>0?x.size:0,cover}];}catch{return [];}});render();}catch(e){message("클라우드 목록 오류: "+e.message+" · 로컬 등록은 사용 가능합니다.",true);}}
+ async function loadCloud(){try{const response=await catalogResponse();if(!response.ok){const error=await response.json().catch(()=>({}));throw Error(error.error||"HTTP "+response.status);}const data=await response.json();if(!Array.isArray(data.games))throw Error("목록 형식 오류");const ids=new Set();cloud=data.games.flatMap(x=>{try{if(!x||typeof x.id!=="string"||!/^[a-zA-Z0-9_-]{1,64}$/.test(x.id)||ids.has(x.id)||typeof x.version!=="string"||!/^[a-zA-Z0-9_-]{1,64}$/.test(x.version)||typeof x.title!=="string"||typeof x.filename!=="string"||!validName(x.filename)||typeof x.url!=="string")return [];const url=new URL(x.url,location.href);if(url.protocol!=="https:"||url.username||url.password)return [];let cover="";if(typeof x.cover==="string"&&x.cover){const c=new URL(x.cover,location.href);if(c.protocol==="https:")cover=c.href;}ids.add(x.id);return [{id:x.id,version:x.version,title:x.title,filename:x.filename,url:url.href,size:Number.isSafeInteger(x.size)&&x.size>0?x.size:0,cover}];}catch{return [];}});render();return true;}catch(e){message("클라우드 목록 오류: "+e.message+" · 로컬 등록은 사용 가능합니다.",true);return false;}}
+const PLATFORM=KEY.split("-")[0];
+function updateDestination(){
+ const cloudMode=!editing&&$("lib-destination").value==="cloud";
+ $("lib-destination").disabled=!!editing;
+ $("lib-destination-label").hidden=!!editing;
+ $("lib-destination").hidden=!!editing;
+ $("lib-cover").disabled=cloudMode;
+ if(cloudMode)$("lib-cover").value="";
+ $("lib-form-note").textContent=editing?"제목과 표지를 변경합니다. 기존 게임 파일은 유지됩니다.":cloudMode?"B2에 업로드해 로그인한 다른 기기에서도 실행할 수 있습니다. 표지는 로컬 등록만 지원합니다. 최대 8GiB · 완료까지 화면을 유지하세요.":"이 기기에 게임 파일을 저장합니다. 서버로 전송하지 않습니다.";
+}
+$("lib-destination").onchange=updateDestination;
+async function uploadRequest(action,body,ticket,part){
+ const url="/api/upload/"+action+"?platform="+PLATFORM+(part?"&part="+part:"");
+ let res;
+ try{res=await fetch(url,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"Content-Type":body instanceof Blob?"application/octet-stream":"application/json",...(ticket?{"X-EMU-Upload":ticket}:{})},body:body instanceof Blob?body:JSON.stringify(body??{})});}
+ catch{const e=Error("서버 연결 실패");e.retryable=true;throw e;}
+ const data=await res.json().catch(()=>null);
+ if(!res.ok||!data){const e=Error(data?.error||(res.status===404?"클라우드 업로드 기능이 아직 배포되지 않았습니다.":"서버 응답 "+res.status));e.retryable=res.status===429||res.status>=500&&res.status!==503;e.status=res.status;throw e;}
+ return data;
+}
+async function retryUpload(fn,label){
+ let last;
+ for(let i=0;i<3;i++){
+  try{return await fn();}catch(e){last=e;if(!e.retryable||i===2)throw e;message(label+" · 재시도 "+(i+1)+"/2");await new Promise(r=>setTimeout(r,1000*(2**i)));}
+ }
+ throw last;
+}
+async function uploadCloud(file,title){
+ if(location.hostname.endsWith(".github.io"))throw Error("Cloudflare Pages의 EMU HUB에서 클라우드 등록을 이용하세요.");
+ if(file.size>8*1024*1024*1024)throw Error("파일은 최대 8GiB까지 등록할 수 있습니다.");
+ message("B2 업로드 준비 중…");progress(0,file.size);
+ const start=await uploadRequest("start",{filename:file.name,title,size:file.size});
+ if(typeof start.ticket!=="string"||start.partSize!==20*1024*1024||start.parts!==Math.ceil(file.size/start.partSize))throw Error("업로드 시작 응답 오류");
+ const ticket=start.ticket,sha=[];
+ let finishing=false;
+ try{
+  for(let i=1;i<=start.parts;i++){
+   const offset=(i-1)*start.partSize,end=Math.min(file.size,offset+start.partSize);
+   const label="클라우드 업로드 "+i+"/"+start.parts+" · "+Math.floor(offset/file.size*100)+"%";
+   message(label);
+   const blob=file.slice(offset,end,"application/octet-stream");
+   const result=await retryUpload(()=>uploadRequest("part",blob,ticket,i),label);
+   if(!result.ok||!(/^[a-f0-9]{40}$/.test(result.sha1||"")))throw Error("분할 업로드 검증 실패");
+   sha.push(result.sha1);progress(end,file.size);
+   message("클라우드 업로드 "+i+"/"+start.parts+" · "+Math.floor(end/file.size*100)+"%");
+  }
+  finishing=true;message("B2에서 파일을 합치고 검증하는 중…");
+  await retryUpload(()=>uploadRequest("finish",{sha1:sha},ticket),"B2 완료 확인");
+ }catch(e){
+  // Don't cancel after an ambiguous finish result; it might have finished successfully.
+  if(!finishing)await uploadRequest("cancel",{},ticket).catch(()=>{});
+  if(finishing)throw Error(e.message+" · 완료 여부는 클라우드 목록을 새로고침해 확인하세요.");
+  throw e;
+ }
+ $("lib-filter").value="all";$("lib-search").value="";favoriteOnly=false;
+ const refreshed=await loadCloud();
+ message(refreshed?"클라우드 등록 완료. 다른 기기에서 로그인하면 같은 게임이 표시됩니다.":"B2 업로드 완료 · 목록을 불러오지 못했습니다. 페이지를 새로고침하세요.",!refreshed);
+}
+async function copyToCloud(g){
+ if(busy||!confirm(g.title+"을 B2 클라우드에 복사할까요? 기존 로컬 파일은 유지됩니다."))return;
+ setBusy(true);
+ try{const file=await getFile(g.id,g.filename);if(file.size!==g.size)throw Error("저장 파일의 크기가 달라졌습니다.");await uploadCloud(file,g.title);}catch(e){message("클라우드 등록 실패: "+e.message,true);}
+ finally{clearProgress();setBusy(false);storageInfo();}
+}
+
 loadLocal();setupStatsUI();setupConsoleUI();render();storageInfo();loadCloud();
 })();
+
