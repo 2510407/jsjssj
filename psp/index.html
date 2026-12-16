@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PSP Library</title>
-<link rel="stylesheet" href="./library.css">
+<link rel="stylesheet" href="./library.css?v=4">
 <style>
 :root{color-scheme:dark;font-family:system-ui,-apple-system,sans-serif;color:#f4f4f5;background:#09090b}
 *{box-sizing:border-box}body{margin:0;min-height:100dvh}button,select,input{font:inherit}
@@ -36,7 +36,7 @@ button,select{color:#f4f4f5;background:#27272a;border:1px solid #3f3f46;border-r
 <div id="lib-storage" class="muted"></div>
 <div id="lib-message" role="status" aria-live="polite"></div><progress id="lib-progress" hidden></progress>
 <div id="lib-grid" class="lib-grid"></div>
-<dialog id="lib-dialog"><form id="lib-form"><h2 id="lib-dialog-title">게임 등록</h2><label for="lib-file">게임 파일 (ISO / CSO / PBP)</label><input type="file" id="lib-file" accept=".iso,.cso,.pbp"><label for="lib-title">게임 제목</label><input id="lib-title" required maxlength="120" placeholder="MLB 11 The Show"><label for="lib-cover">표지 이미지 (선택)</label><input type="file" id="lib-cover" accept="image/*"><p class="muted" id="lib-form-note">게임 파일은 이 브라우저에 저장되며 서버로 전송되지 않습니다.</p><div class="lib-actions"><button type="button" id="lib-cancel">취소</button><button type="submit" class="lib-primary" id="lib-submit">등록</button></div></form></dialog>
+<dialog id="lib-dialog"><form id="lib-form"><h2 id="lib-dialog-title">게임 등록</h2><label for="lib-destination" id="lib-destination-label">저장 위치</label><select id="lib-destination"><option value="local">이 기기에 저장</option><option value="cloud">B2 클라우드에 업로드</option></select><label for="lib-file">게임 파일 (ISO / CSO / PBP)</label><input type="file" id="lib-file" accept=".iso,.cso,.pbp"><label for="lib-title">게임 제목</label><input id="lib-title" required maxlength="120" placeholder="MLB 11 The Show"><label for="lib-cover">표지 이미지 (선택)</label><input type="file" id="lib-cover" accept="image/*"><p class="muted" id="lib-form-note">게임 파일은 이 브라우저에 저장되며 서버로 전송되지 않습니다.</p><div class="lib-actions"><button type="button" id="lib-cancel">취소</button><button type="submit" class="lib-primary" id="lib-submit">등록</button></div></form></dialog>
 </section>
 <section id="setup">
 <div class="tag">PLAYSTATION PORTABLE / WEBASSEMBLY</div>
@@ -199,7 +199,7 @@ prepareIsolation();
 if(isolationOK())sessionStorage.removeItem("psp-isolation-reload");
 window.PSPLite={ready:isolationOK,launch(file){if(launching||!isolationOK())throw new Error("PSP 멀티스레드 환경이 아직 준비되지 않았습니다.");if(!file||!file.size||!/\.(iso|cso|pbp)$/i.test(file.name))throw new Error("게임 파일을 실행할 수 없습니다.");choose(file);if($("start").disabled)throw new Error("게임 파일을 실행할 수 없습니다.");$("start").click();}};
 </script>
-<script src="./library.js?v=3" defer></script>
+<script src="./library.js?v=4" defer></script>
 <script src="./touch.js?v=4" defer></script>
 </body>
 </html>
