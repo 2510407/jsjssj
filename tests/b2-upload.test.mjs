@@ -4,7 +4,7 @@ import {onRequest} from "../functions/api/[[path]].js";
 const env={B2_KEY_ID:"readonly",B2_APPLICATION_KEY:"read-key",B2_BUCKET_ID:"bucket",B2_UPLOAD_KEY_ID:"writeonly",B2_UPLOAD_APPLICATION_KEY:"write-key",HUB_SECRET:"test-secret-0000000000000000000000000000"};
 const origin="https://emuhub.pages.dev",partSize=20*1024*1024;
 const completed=new Map(),pending=new Map();
-let serial=0,failPart=false,failFinish=false,finishedLost=false,writeCaps=["writeFiles"],lastRequest=null;
+let serial=0,failPart=false,failFinish=false,finishedLost=false,writeCaps=["writeFiles"],writeBuckets=[{id:"bucket"}],lastRequest=null;
 const out=(data,status=200)=>Response.json(data,{status});
 globalThis.fetch=async (url,init)=>{
  const u=new URL(url),op=u.pathname.split("/")[3],headers=new Headers(init.headers),auth=headers.get("Authorization");
@@ -12,7 +12,7 @@ globalThis.fetch=async (url,init)=>{
  if(op==="b2_authorize_account"){
   const write=auth==="Basic "+btoa("writeonly:write-key");
   assert.ok(write||auth==="Basic "+btoa("readonly:read-key"));
-  return out({authorizationToken:write?"write-token":"read-token",apiInfo:{storageApi:{apiUrl:"https://api001.backblazeb2.com",downloadUrl:"https://f001.backblazeb2.com",allowed:{buckets:[{id:"bucket"}],capabilities:write?writeCaps:["listFiles","readFiles"],namePrefix:null}}}});
+  return out({authorizationToken:write?"write-token":"read-token",apiInfo:{storageApi:{apiUrl:"https://api001.backblazeb2.com",downloadUrl:"https://f001.backblazeb2.com",allowed:{buckets:write?writeBuckets:[{id:"bucket"}],capabilities:write?writeCaps:["listFiles","readFiles"],namePrefix:null}}}});
  }
  if(op==="b2_list_file_names"){
   assert.equal(auth,"read-token");
@@ -69,9 +69,23 @@ assert.equal((await start("psp","game.iso",1,"Game",{e:{...env,B2_UPLOAD_KEY_ID:
 assert.equal((await start("psp","../game.iso",1)).status,400);
 assert.equal((await start("nds","game.iso",1)).status,400);
 assert.equal((await start("psp","game.iso",9*1024**3)).status,400);
-writeCaps=["writeFiles","deleteFiles"];
+writeCaps=["listFiles"];
+assert.match((await (await start("psp","game.iso",1)).json()).error,/writeFiles/);
+for(const cap of ["writeKeys","deleteKeys","writeBuckets","deleteBuckets","bypassGovernance","writeFileRetentions","writeUnexpected"]){
+ writeCaps=["writeFiles", cap];
+ const rejected=await start("psp","game.iso",1);
+ assert.equal(rejected.status,502);
+ assert.match((await rejected.json()).error,new RegExp(cap));
+}
+// Browser-created single-bucket Write Only keys can include these capabilities.
+writeCaps=["listBuckets","listFiles","writeFiles","deleteFiles","writeBucketEncryption","writeBucketLifecycleRules","writeBucketLogging","writeBucketNotifications","writeBucketReplications"];
+writeBuckets=[{id:"other"}];
 assert.equal((await start("psp","game.iso",1)).status,502);
-writeCaps=["writeFiles"];
+writeBuckets=[{id:"bucket"},{id:"other"}];
+assert.equal((await start("psp","game.iso",1)).status,502);
+writeBuckets=[{id:"bucket"}];
+// Exercise the actual end-to-end upload below with the web-console capability bundle.
+
 const small=(await (await start("nds","한글.nds",16)).json());
 assert.equal(small.parts,1);
 const part=await submit("nds","part",small.ticket,new Uint8Array(16),"&part=1");
