@@ -97,7 +97,7 @@ function render(){const q=$("lib-search").value.trim().toLowerCase(),filter=$("l
  const items=all.filter(x=>(!favoriteOnly||x.stats.favorite)&&(filter==="all"||x.source===filter)&&x.title.toLowerCase().includes(q));$("lib-count").textContent=items.length+" / "+all.length+"개";const grid=$("lib-grid"),oldScroll=grid.scrollLeft;grid.replaceChildren();visibleGames=items;$("lib-add").disabled=busy||!metadataOK;
 if(!items.length){const empty=el("div","lib-empty");empty.append(el("b","",all.length?"검색 결과 없음":"아직 등록된 게임이 없습니다."),el("span","",all.length?"검색어나 필터를 변경하세요.":"게임 등록에서 보유한 PSP 파일을 한 번 추가하세요."));grid.append(empty);selectGame(null);return;}
 for(const g of items){const card=el("article","lib-card"),art=button("",()=>selectGame(g),"lib-art");card.dataset.gameKey=statKey(g);art.setAttribute("aria-label",g.title+" 선택");art.setAttribute("aria-pressed","false");art.addEventListener("dblclick",()=>play(g));art.append(el("strong","",g.title));if(g.cover){const img=el("img");img.alt="";img.loading="lazy";img.onerror=()=>img.remove();img.src=g.cover;art.append(img);}art.append(el("span","lib-platform","PSP"));const info=el("div","lib-card-info");info.append(el("h3","",g.title),el("p","",(g.source==="local"?"이 기기":"클라우드")+" · "+sizeText(g.size)));if(g.stats.last)info.append(el("p","","최근: "+new Date(g.stats.last).toLocaleDateString("ko-KR")));info.append(el("p","","플레이 "+formatTime(g.stats.seconds)+" · "+g.stats.count+"회"));const favBtn=button(g.stats.favorite?"★":"☆",()=>toggleFavorite(g),"lib-star");favBtn.setAttribute("aria-label",g.title+" 즐겨찾기");favBtn.setAttribute("aria-pressed",String(g.stats.favorite));const actions=el("div","lib-card-actions");actions.append(button("▶ 플레이",()=>play(g),"lib-primary"));if(g.source==="local"){actions.append(button("편집",()=>openDialog(g)),button("삭제",()=>deleteGame(g)));}else actions.append(button("캐시 삭제",()=>deleteCache(g)));card.append(art,favBtn,info,actions);grid.append(card);}grid.scrollLeft=oldScroll;selectGame(items.find(g=>statKey(g)===selectedKey)||items[0]||null);}
-function setBusy(value){busy=value;render();$("lib-submit").disabled=value;$("lib-cancel").disabled=value;}
+function setBusy(value){busy=value;render();$("lib-submit").disabled=value;$("lib-cancel").disabled=value;syncUploadControls();}
 function openDialog(game=null){if(busy)return;editing=game;$("lib-form").reset();$("lib-dialog-title").textContent=game?"게임 정보 편집":"게임 등록";$("lib-file").disabled=!!game;$("lib-file").required=!game;$("lib-title").value=game?.title||"";$("lib-submit").textContent=game?"저장":"등록";updateDestination();$("lib-dialog").showModal();}
 $("lib-add").onclick=()=>openDialog();
 $("lib-cancel").onclick=()=>{if(!busy)$("lib-dialog").close();};
@@ -126,6 +126,17 @@ async function catalogResponse(){
  }
  async function loadCloud(){try{const response=await catalogResponse();if(!response.ok){const error=await response.json().catch(()=>({}));throw Error(error.error||"HTTP "+response.status);}const data=await response.json();if(!Array.isArray(data.games))throw Error("목록 형식 오류");const ids=new Set();cloud=data.games.flatMap(x=>{try{if(!x||typeof x.id!=="string"||!/^[a-zA-Z0-9_-]{1,64}$/.test(x.id)||ids.has(x.id)||typeof x.version!=="string"||!/^[a-zA-Z0-9_-]{1,64}$/.test(x.version)||typeof x.title!=="string"||typeof x.filename!=="string"||!validName(x.filename)||typeof x.url!=="string")return [];const url=new URL(x.url,location.href);if(url.protocol!=="https:"||url.username||url.password)return [];let cover="";if(typeof x.cover==="string"&&x.cover){const c=new URL(x.cover,location.href);if(c.protocol==="https:")cover=c.href;}ids.add(x.id);return [{id:x.id,version:x.version,title:x.title,filename:x.filename,url:url.href,size:Number.isSafeInteger(x.size)&&x.size>0?x.size:0,cover}];}catch{return [];}});render();return true;}catch(e){message("클라우드 목록 오류: "+e.message+" · 로컬 등록은 사용 가능합니다.",true);return false;}}
 const PLATFORM=KEY.split("-")[0];
+let pausedUpload=null;
+const resumeControls=el("div","lib-upload-controls");
+resumeControls.hidden=true;
+const resumeButton=button("▶ 중단된 업로드 이어서",resumeCloudUpload,"lib-primary");
+const discardButton=button("업로드 중단",discardCloudUpload);
+resumeControls.append(resumeButton,discardButton);
+$("lib-progress").after(resumeControls);
+function syncUploadControls(){
+ resumeControls.hidden=!pausedUpload||busy;
+ resumeButton.disabled=discardButton.disabled=busy;
+}
 function updateDestination(){
  const cloudMode=!editing&&$("lib-destination").value==="cloud";
  $("lib-destination").disabled=!!editing;
@@ -136,52 +147,108 @@ function updateDestination(){
  $("lib-form-note").textContent=editing?"제목과 표지를 변경합니다. 기존 게임 파일은 유지됩니다.":cloudMode?"B2에 업로드해 로그인한 다른 기기에서도 실행할 수 있습니다. 표지는 로컬 등록만 지원합니다. 최대 8GiB · 완료까지 화면을 유지하세요.":"이 기기에 게임 파일을 저장합니다. 서버로 전송하지 않습니다.";
 }
 $("lib-destination").onchange=updateDestination;
-async function uploadRequest(action,body,ticket,part){
+async function uploadRequest(action,body,ticket,part,partSha){
  const url="/api/upload/"+action+"?platform="+PLATFORM+(part?"&part="+part:"");
  let res;
- try{res=await fetch(url,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"Content-Type":body instanceof Blob?"application/octet-stream":"application/json",...(ticket?{"X-EMU-Upload":ticket}:{})},body:body instanceof Blob?body:JSON.stringify(body??{})});}
+ try{res=await fetch(url,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"Content-Type":body instanceof Blob?"application/octet-stream":"application/json",...(ticket?{"X-EMU-Upload":ticket}:{}),...(partSha?{"X-EMU-Part-Sha1":partSha}:{})},body:body instanceof Blob?body:JSON.stringify(body??{})});}
  catch{const e=Error("서버 연결 실패");e.retryable=true;throw e;}
- const data=await res.json().catch(()=>null);
- if(!res.ok||!data){const e=Error(data?.error||(res.status===404?"클라우드 업로드 기능이 아직 배포되지 않았습니다.":"서버 응답 "+res.status));e.retryable=res.status===429||res.status>=500&&res.status!==503;e.status=res.status;throw e;}
+ let raw="",data=null;
+ try{raw=await res.text();data=JSON.parse(raw);}catch{}
+ if(!res.ok||!data){
+  const cfCode=raw.match(/\b(?:1101|1102|1103|1105|1027)\b/)?.[0];
+  const ray=res.headers.get("CF-Ray");
+  const detail=!data&&cfCode?" · Cloudflare "+cfCode:"";
+  const rayDetail=!data&&ray&&/^[a-z0-9-]{1,50}$/i.test(ray)?" · Ray "+ray:"";
+  const e=Error(data?.error||(res.status===404?"클라우드 업로드 기능이 아직 배포되지 않았습니다.":"서버 응답 "+res.status+detail+rayDetail));
+  const permanent=["upload_unconfigured","upload_permissions","credentials_rejected","bucket_scope","bucket_mismatch","prefix","upload_ticket","upload_bad_request","upload_unauthorized","upload_cap_exceeded","upload_transaction_cap_exceeded","cap"];
+  e.retryable=(res.status===408||res.status===425||res.status===429||res.status>=500)&&!permanent.includes(data?.code);
+  const after=res.headers.get("Retry-After");
+  if(after){const seconds=Number(after);e.retryAfter=Math.min(60000,Math.max(0,Number.isFinite(seconds)?seconds*1000:Date.parse(after)-Date.now()||0));}
+  e.status=res.status;e.code=data?.code;throw e;
+ }
  return data;
 }
 async function retryUpload(fn,label){
  let last;
- for(let i=0;i<3;i++){
-  try{return await fn();}catch(e){last=e;if(!e.retryable||i===2)throw e;message(label+" · 재시도 "+(i+1)+"/2");await new Promise(r=>setTimeout(r,1000*(2**i)));}
+ for(let i=0;i<6;i++){
+  try{return await fn();}catch(e){
+   last=e;if(!e.retryable||i===5)throw e;
+   const wait=Math.max(e.retryAfter||0,2000*(2**i))+Math.floor(Math.random()*500);
+   message(label+" · 일시 오류, "+Math.ceil(wait/1000)+"초 후 재시도 "+(i+1)+"/5");
+   await new Promise(r=>setTimeout(r,wait));
+  }
  }
  throw last;
 }
+async function sha1Slice(blob){
+ const hash=await crypto.subtle.digest("SHA-1",await blob.arrayBuffer());
+ return Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,"0")).join("");
+}
 async function uploadCloud(file,title){
+ if(pausedUpload)throw Error("중단된 클라우드 업로드를 이어서 진행하거나 중단한 다음 새 게임을 등록하세요.");
  if(location.hostname.endsWith(".github.io"))throw Error("Cloudflare Pages의 EMU HUB에서 클라우드 등록을 이용하세요.");
  if(file.size>8*1024*1024*1024)throw Error("파일은 최대 8GiB까지 등록할 수 있습니다.");
  message("B2 업로드 준비 중…");progress(0,file.size);
+ // A start request creates a B2 file ID: do not blindly retry an ambiguous start.
  const start=await uploadRequest("start",{filename:file.name,title,size:file.size});
- if(typeof start.ticket!=="string"||start.partSize!==20*1024*1024||start.parts!==Math.ceil(file.size/start.partSize))throw Error("업로드 시작 응답 오류");
- const ticket=start.ticket,sha=[];
- let finishing=false;
+ if(typeof start.ticket!=="string"||![10*1024*1024,20*1024*1024].includes(start.partSize)||start.parts!==Math.ceil(file.size/start.partSize))throw Error("업로드 시작 응답 오류");
+ await continueCloudUpload({file,title,start,sha:[],finishing:false});
+}
+async function continueCloudUpload(state){
+ const {file,start,sha}=state,ticket=start.ticket;
+ let stage="분할 업로드";
  try{
-  for(let i=1;i<=start.parts;i++){
+  progress(Math.min(file.size,sha.length*start.partSize),file.size);
+  for(let i=sha.length+1;i<=start.parts;i++){
+   stage="분할 "+i+"/"+start.parts;
    const offset=(i-1)*start.partSize,end=Math.min(file.size,offset+start.partSize);
    const label="클라우드 업로드 "+i+"/"+start.parts+" · "+Math.floor(offset/file.size*100)+"%";
    message(label);
    const blob=file.slice(offset,end,"application/octet-stream");
-   const result=await retryUpload(()=>uploadRequest("part",blob,ticket,i),label);
-   if(!result.ok||!(/^[a-f0-9]{40}$/.test(result.sha1||"")))throw Error("분할 업로드 검증 실패");
+   const localSha=await sha1Slice(blob);
+   const result=await retryUpload(()=>uploadRequest("part",blob,ticket,i,localSha),label);
+   if(!result.ok||result.sha1!==localSha)throw Error("분할 업로드 검증 실패");
    sha.push(result.sha1);progress(end,file.size);
    message("클라우드 업로드 "+i+"/"+start.parts+" · "+Math.floor(end/file.size*100)+"%");
   }
-  finishing=true;message("B2에서 파일을 합치고 검증하는 중…");
-  await retryUpload(()=>uploadRequest("finish",{sha1:sha},ticket),"B2 완료 확인");
+  state.finishing=true;stage="B2 완료 확인";message("B2에서 파일을 합치고 검증하는 중…");
+  const result=await retryUpload(()=>uploadRequest("finish",{sha1:sha},ticket),"B2 완료 확인");
+  if(!result.ok)throw Error("업로드 완료 응답 오류");
  }catch(e){
-  // Don't cancel after an ambiguous finish result; it might have finished successfully.
-  if(!finishing)await uploadRequest("cancel",{},ticket).catch(()=>{});
-  if(finishing)throw Error(e.message+" · 완료 여부는 클라우드 목록을 새로고침해 확인하세요.");
-  throw e;
+  // Keep completed parts and the original File alive while this page remains open.
+  // In particular, don't cancel an upload just because a temporary 503 persists.
+  if(e.retryable||state.finishing){
+   pausedUpload=state;syncUploadControls();
+   throw Error(stage+" · "+e.message+" · 페이지를 닫지 말고 '중단된 업로드 이어서'를 이용하세요.");
+  }
+  pausedUpload=null;syncUploadControls();
+  await uploadRequest("cancel",{},ticket).catch(()=>{});
+  throw Error(stage+" · "+e.message);
  }
+ pausedUpload=null;syncUploadControls();
  $("lib-filter").value="all";$("lib-search").value="";favoriteOnly=false;
  const refreshed=await loadCloud();
  message(refreshed?"클라우드 등록 완료. 다른 기기에서 로그인하면 같은 게임이 표시됩니다.":"B2 업로드 완료 · 목록을 불러오지 못했습니다. 페이지를 새로고침하세요.",!refreshed);
+}
+async function resumeCloudUpload(){
+ if(busy||!pausedUpload)return;
+ const state=pausedUpload;setBusy(true);
+ try{await continueCloudUpload(state);}catch(e){message("클라우드 등록 실패: "+e.message,true);}
+ finally{clearProgress();setBusy(false);storageInfo();}
+}
+async function discardCloudUpload(){
+ if(busy||!pausedUpload||!confirm("중단된 업로드를 취소할까요? 이미 전송한 조각은 이어서 올릴 수 없습니다."))return;
+ const state=pausedUpload;setBusy(true);
+ try{
+  if(state.finishing){
+   pausedUpload=null;await loadCloud();
+   message("업로드 재시도를 중단했습니다. 완료 여부는 클라우드 목록에서 확인하세요.");
+  }else{
+   await retryUpload(()=>uploadRequest("cancel",{},state.start.ticket),"B2 업로드 취소");
+   pausedUpload=null;message("중단된 클라우드 업로드를 취소했습니다.");
+  }
+ }catch(e){message("취소 실패: "+e.message+" · 다시 시도하세요.",true);}
+ finally{clearProgress();setBusy(false);storageInfo();}
 }
 async function copyToCloud(g){
  if(busy||!confirm(g.title+"을 B2 클라우드에 복사할까요? 기존 로컬 파일은 유지됩니다."))return;
