@@ -2,10 +2,30 @@ import assert from "node:assert/strict";
 import {onRequest} from "../functions/api/[[path]].js";
 
 const env={B2_KEY_ID:"readonly",B2_APPLICATION_KEY:"read-key",B2_BUCKET_ID:"bucket",B2_UPLOAD_KEY_ID:"writeonly",B2_UPLOAD_APPLICATION_KEY:"write-key",HUB_SECRET:"test-secret-0000000000000000000000000000"};
-const origin="https://emuhub.pages.dev",partSize=20*1024*1024;
+const origin="https://emuhub.pages.dev",partSize=10*1024*1024;
 const completed=new Map(),pending=new Map();
-let serial=0,failPart=false,failFinish=false,finishedLost=false,writeCaps=["writeFiles"],writeBuckets=[{id:"bucket"}],lastRequest=null;
+let streamUploads=0,serial=0,failPart=false,failFinish=false,finishedLost=false,writeCaps=["writeFiles"],writeBuckets=[{id:"bucket"}],lastRequest=null;
 const out=(data,status=200)=>Response.json(data,{status});
+const sha1=async bytes=>Buffer.from(await crypto.subtle.digest("SHA-1",bytes)).toString("hex");
+// Test double for Workers' runtime-specific FixedLengthStream.
+globalThis.FixedLengthStream=class {
+ constructor(expected){
+  let length=0;
+  const s=new TransformStream({
+   transform(chunk,controller){length+=chunk.byteLength;if(length>expected)throw Error("oversized");controller.enqueue(chunk);},
+   flush(){if(length!==expected)throw Error("undersized");}
+  });
+  this.readable=s.readable;this.writable=s.writable;
+ }
+};
+async function readUploadBody(init,headers){
+ const streamed=init.body instanceof ReadableStream;
+ if(streamed)streamUploads++;
+ const bytes=streamed?new Uint8Array(await new Response(init.body).arrayBuffer()):init.body;
+ assert.equal(Number(headers.get("Content-Length")),bytes.byteLength);
+ assert.equal(headers.get("X-Bz-Content-Sha1"),await sha1(bytes));
+ return bytes.byteLength;
+}
 globalThis.fetch=async (url,init)=>{
  const u=new URL(url),op=u.pathname.split("/")[3],headers=new Headers(init.headers),auth=headers.get("Authorization");
  lastRequest={op,auth};
@@ -27,7 +47,7 @@ globalThis.fetch=async (url,init)=>{
   assert.equal(auth,"part-token");
   assert.equal(u.hostname,"pod-123.backblaze.com");
   const f=pending.get(u.pathname.split("/")[4]);
-  const partNumber=Number(headers.get("X-Bz-Part-Number")),contentLength=init.body.byteLength,contentSha1=headers.get("X-Bz-Content-Sha1");
+  const partNumber=Number(headers.get("X-Bz-Part-Number")),contentLength=await readUploadBody(init,headers),contentSha1=headers.get("X-Bz-Content-Sha1");
   assert.equal(Number(headers.get("Content-Length")),contentLength);
   if(failPart){failPart=false;return out({code:"service_unavailable"},503);}
   const part={fileId:f.fileId,partNumber,contentLength,contentSha1};
@@ -36,7 +56,7 @@ globalThis.fetch=async (url,init)=>{
  if(op==="b2_upload_file"){
   assert.equal(auth,"small-token");
   const fileName=decodeURIComponent(headers.get("X-Bz-File-Name"));
-  const f={bucketId:"bucket",fileId:"f"+(++serial),fileName,action:"upload",contentLength:init.body.byteLength,contentSha1:headers.get("X-Bz-Content-Sha1"),fileInfo:{title:decodeURIComponent(headers.get("X-Bz-Info-title"))}};
+  const f={bucketId:"bucket",fileId:"f"+(++serial),fileName,action:"upload",contentLength:await readUploadBody(init,headers),contentSha1:headers.get("X-Bz-Content-Sha1"),fileInfo:{title:decodeURIComponent(headers.get("X-Bz-Info-title"))}};
   completed.set(fileName,f);return out(f);
  }
  assert.equal(auth,"write-token");
@@ -57,12 +77,12 @@ globalThis.fetch=async (url,init)=>{
  }
  throw Error("unexpected "+op);
 };
-const send=(route,{cookie="",body=undefined,ticket="",site=origin,e=env}={})=>onRequest({request:new Request(origin+route,{method:body===undefined?"GET":"POST",headers:{Origin:site,Cookie:cookie,...(ticket?{"X-EMU-Upload":ticket}:{}),...(body instanceof Uint8Array?{"Content-Length":String(body.length)}:{})},...(body===undefined?{}:{body:body instanceof Uint8Array?body:JSON.stringify(body)})}),env:e});
+const send=(route,{cookie="",body=undefined,ticket="",site=origin,e=env,partSha=""}={})=>onRequest({request:new Request(origin+route,{method:body===undefined?"GET":"POST",headers:{Origin:site,Cookie:cookie,...(ticket?{"X-EMU-Upload":ticket}:{}),...(partSha?{"X-EMU-Part-Sha1":partSha}:{}),...(body instanceof Uint8Array?{"Content-Length":String(body.length)}:{})},...(body===undefined?{}:{body:body instanceof Uint8Array?body:JSON.stringify(body)})}),env:e});
 const login=await send("/api/login",{body:{secret:env.HUB_SECRET}});
 assert.equal(login.status,200);
 const cookie=login.headers.get("Set-Cookie").split(";")[0];
 const start=(p,filename,size,title="게임 테스트",opts={})=>send("/api/upload/start?platform="+p,{cookie,body:{filename,size,title},...opts});
-const submit=(p,action,ticket,body,query="")=>send("/api/upload/"+action+"?platform="+p+query,{cookie,ticket,body});
+const submit=(p,action,ticket,body,query="",partSha="")=>send("/api/upload/"+action+"?platform="+p+query,{cookie,ticket,body,partSha});
 assert.equal((await start("psp","game.iso",1,"Game",{cookie:""})).status,401);
 assert.equal((await start("psp","game.iso",1,"Game",{site:"https://other.example"})).status,403);
 assert.equal((await start("psp","game.iso",1,"Game",{e:{...env,B2_UPLOAD_KEY_ID:""}})).status,503);
@@ -96,16 +116,16 @@ assert.equal((await submit("nds","finish",small.ticket,{sha1:[a.sha1]})).status,
 const size=520*1024*1024+17;
 const response=await start("psp","MLB.iso",size,"MLB 테스트");
 assert.equal(response.status,200,await response.clone().text());
-const big=await response.json();assert.equal(big.parts,27);
+const big=await response.json();assert.equal(big.parts,53);assert.equal(big.partSize,partSize);
 assert.equal((await submit("nds","part",big.ticket,new Uint8Array(1),"&part=1")).status,403);
 assert.equal((await submit("psp","part",big.ticket+"x",new Uint8Array(1),"&part=1")).status,403);
 assert.equal((await submit("psp","part",big.ticket,new Uint8Array(1),"&part=1")).status,413);
 assert.equal((await submit("psp","finish",big.ticket,{sha1:Array(big.parts).fill("a".repeat(40))})).status,409);
-let hashes=[];const full=new Uint8Array(partSize);
+let hashes=[];const full=new Uint8Array(partSize),fullSha=await sha1(full);
 for(let i=1;i<=big.parts;i++){
- const bytes=i===big.parts?new Uint8Array(17):full;
- if(i===1){failPart=true;assert.equal((await submit("psp","part",big.ticket,bytes,"&part="+i)).status,502);}
- const res=await submit("psp","part",big.ticket,bytes,"&part="+i);
+ const bytes=i===big.parts?new Uint8Array(17):full,partSha=i===big.parts?await sha1(bytes):fullSha;
+ if(i===1){failPart=true;assert.equal((await submit("psp","part",big.ticket,bytes,"&part="+i,partSha)).status,502);}
+ const res=await submit("psp","part",big.ticket,bytes,"&part="+i,partSha);
  assert.equal(res.status,200,await res.clone().text());hashes.push((await res.json()).sha1);
 }
 failFinish=true;assert.equal((await submit("psp","finish",big.ticket,{sha1:hashes})).status,502);
@@ -119,4 +139,5 @@ assert.equal((await send(list.games[0].url,{cookie})).status,200);
 const aborted=(await (await start("psp","cancel.iso",partSize+1)).json());
 assert.equal((await submit("psp","cancel",aborted.ticket,{})).status,200);
 assert.equal(pending.size,0);
+assert.equal(streamUploads,big.parts+1);
 console.log("PASS: auth, scope, input validation, small ROM, 520MiB multipart, retry, finish recovery, catalog, download, abort.");
