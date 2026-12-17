@@ -222,7 +222,7 @@ async function b2Api(env,url,route,p){
 
 // Keep the read-only catalog key separate from the bucket-scoped upload key.
 // The browser sends only bounded parts and receives no B2 credentials or upload URLs.
-const UPLOAD_PART=20*1024*1024,UPLOAD_MAX=8*1024*1024*1024;
+const UPLOAD_PART=10*1024*1024,LEGACY_UPLOAD_PART=20*1024*1024,UPLOAD_MAX=8*1024*1024*1024;
 const b2UploadConfigured=env=>b2Configured(env)&&[env.B2_UPLOAD_KEY_ID,env.B2_UPLOAD_APPLICATION_KEY].every(x=>typeof x==="string"&&x.trim())&&env.B2_UPLOAD_KEY_ID.trim()!==env.B2_KEY_ID.trim();
 class UploadError extends Error{
  constructor(status,code,message){super(message);this.status=status;this.code=code;}
@@ -231,8 +231,8 @@ const uploadFail=(status,code,message)=>{throw new UploadError(status,code,messa
 const sessionCookie=r=>(r.headers.get("Cookie")||"").split(";").map(s=>s.trim()).find(s=>s.startsWith(cookieName+"="))||"";
 const uploadName=(p,n)=>typeof n==="string"&&n.length<=240&&n.trim()===n&&!/[\/\\\x00-\x1f\x7f]/.test(n)&&validKey(p,p+"/"+n)&&enc.encode(n).length<=600;
 const uploadTitle=t=>typeof t==="string"&&t.trim().length>0&&t.length<=120&&!/[\x00-\x1f\x7f]/.test(t);
-const partCount=size=>Math.ceil(size/UPLOAD_PART);
-const expectedPart=(s,n)=>Math.min(UPLOAD_PART,s.size-(n-1)*UPLOAD_PART);
+const partCount=(size,partSize=UPLOAD_PART)=>Math.ceil(size/partSize);
+const expectedPart=(s,n)=>Math.min(s.partSize,s.size-(n-1)*s.partSize);
 async function readBounded(request,max,exact=false){
  const declared=request.headers.get("Content-Length");
  if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max||(exact&&Number(declared)!==max)))uploadFail(413,"upload_size","요청 데이터 크기가 올바르지 않습니다.");
@@ -259,7 +259,8 @@ async function verifyUploadTicket(request,env,p){
  if(extra.length||token.length>8192||!/^[A-Za-z0-9_-]+$/.test(value||"")||!/^[a-f0-9]{64}$/.test(sig||"")||!equal(sig,await hmac(env.HUB_SECRET,"upload:"+sessionCookie(request)+":"+value)))uploadFail(403,"upload_ticket","업로드 세션이 유효하지 않습니다. 다시 등록하세요.");
  let s;
  try{s=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(value.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0))));}catch{uploadFail(403,"upload_ticket","업로드 세션을 읽을 수 없습니다.");}
- if(s?.p!==p||s.bucket!==env.B2_BUCKET_ID.trim()||s.exp<=Date.now()||!validKey(p,s.key)||!Number.isSafeInteger(s.size)||s.size<1||s.size>UPLOAD_MAX||!uploadTitle(s.title)||typeof s.fileId!=="string"||(partCount(s.size)>1)!==!!s.fileId)uploadFail(403,"upload_ticket","업로드 세션이 만료되었거나 유효하지 않습니다.");
+ if(s&&s.partSize===undefined)s.partSize=LEGACY_UPLOAD_PART; // v1/v2 ticket compatibility
+ if(s?.p!==p||s.bucket!==env.B2_BUCKET_ID.trim()||s.exp<=Date.now()||!validKey(p,s.key)||!Number.isSafeInteger(s.size)||s.size<1||s.size>UPLOAD_MAX||!uploadTitle(s.title)||typeof s.fileId!=="string"||![UPLOAD_PART,LEGACY_UPLOAD_PART].includes(s.partSize)||(partCount(s.size,s.partSize)>1)!==!!s.fileId)uploadFail(403,"upload_ticket","업로드 세션이 만료되었거나 유효하지 않습니다.");
  return s;
 }
 async function uploadRequest(url,init,stage){
@@ -307,7 +308,7 @@ async function uploadApi(request,env,url,route){
   // UUID folder preserves the original ROM filename and prevents collisions with existing games.
   const auth=await b2Authorize(env,true);
   await b2Authorize(env); // ensure the read-only catalog can also access the bucket
-  const s={p,bucket:auth.bucket,key:p+"/"+crypto.randomUUID()+"/"+filename,title,size,fileId:"",exp:Date.now()+6*3600000};
+  const s={p,bucket:auth.bucket,key:p+"/"+crypto.randomUUID()+"/"+filename,title,size,partSize:UPLOAD_PART,fileId:"",exp:Date.now()+6*3600000};
   if(partCount(size)>1){
    const result=await uploadCall(auth,"b2_start_large_file",{bucketId:s.bucket,fileName:s.key,contentType:"application/octet-stream",fileInfo:{title}});
    if(typeof result.fileId!=="string"||!result.fileId||result.fileName!==s.key||result.bucketId!==s.bucket)uploadFail(502,"upload_start_schema","B2 대용량 파일 시작 응답 오류");
@@ -325,25 +326,52 @@ async function uploadApi(request,env,url,route){
  }
  if(route.endsWith("/part")){
   const n=Number(url.searchParams.get("part"));
-  if(!Number.isInteger(n)||n<1||n>partCount(s.size))return json({error:"잘못된 분할 번호"},400);
-  const bytes=await readBounded(request,expectedPart(s,n),true);
-  const sha1=hex(await crypto.subtle.digest("SHA-1",bytes));
+  if(!Number.isInteger(n)||n<1||n>partCount(s.size,s.partSize))return json({error:"잘못된 분할 번호"},400);
+  const expected=expectedPart(s,n);
+  const declared=request.headers.get("Content-Length");
+  if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)!==expected))uploadFail(413,"upload_size","분할 파일 크기가 올바르지 않습니다.");
+  const clientSha=request.headers.get("X-EMU-Part-Sha1");
+  if(clientSha!==null&&!/^[a-f0-9]{40}$/.test(clientSha))uploadFail(400,"upload_sha1","분할 파일 체크섬이 올바르지 않습니다.");
+  // Modern clients hash the slice locally. Backblaze verifies the SHA-1 against
+  // the actual uploaded data; FixedLengthStream enforces exact bytes without
+  // copying or hashing a large buffer in the Workers CPU budget.
+  const streamMode=!!clientSha&&typeof FixedLengthStream==="function";
+  if(!request.body)uploadFail(400,"upload_body","분할 데이터가 없습니다.");
+  const bytes=streamMode?null:await readBounded(request,expected,true);
+  const sha1=streamMode?clientSha:hex(await crypto.subtle.digest("SHA-1",bytes));
+  if(clientSha&&clientSha!==sha1)uploadFail(400,"upload_sha1","분할 데이터 체크섬 불일치");
   // A retry of the final small-file request must not create another version.
   if(!s.fileId){const done=await findUploaded(env,s);if(done){if(done.contentSha1!==sha1)uploadFail(409,"upload_conflict","이미 등록된 파일과 데이터가 다릅니다.");return json({ok:true,sha1,completed:true});}}
   const auth=await b2Authorize(env,true);
   const target=s.fileId?await uploadCall(auth,"b2_get_upload_part_url",{fileId:s.fileId}):await uploadCall(auth,"b2_get_upload_url",{bucketId:s.bucket});
   if(typeof target.uploadUrl!=="string"||typeof target.authorizationToken!=="string"||(s.fileId?target.fileId!==s.fileId:target.bucketId!==s.bucket))uploadFail(502,"upload_url","B2 업로드 주소 응답 오류");
-  const headers={Authorization:target.authorizationToken,"Content-Type":"application/octet-stream","Content-Length":String(bytes.byteLength),"X-Bz-Content-Sha1":sha1};
+  const headers={Authorization:target.authorizationToken,"Content-Type":"application/octet-stream","Content-Length":String(expected),"X-Bz-Content-Sha1":sha1};
   if(s.fileId)headers["X-Bz-Part-Number"]=String(n);
   else{headers["X-Bz-File-Name"]=encodeURIComponent(s.key);headers["X-Bz-Info-title"]=encodeURIComponent(s.title);}
-  const result=await uploadRequest(target.uploadUrl,{method:"POST",headers,body:bytes},s.fileId?"분할 업로드":"파일 업로드");
+  let result;
+  if(streamMode){
+   const fixed=new FixedLengthStream(expected);
+   const pipeAbort=new AbortController();
+   const pumping=request.body.pipeTo(fixed.writable,{signal:pipeAbort.signal});
+   pumping.catch(()=>{}); // handle early upstream rejection without an unhandled promise
+   try{
+    result=await uploadRequest(target.uploadUrl,{method:"POST",headers,body:fixed.readable},s.fileId?"분할 업로드":"파일 업로드");
+    await pumping;
+   }catch(e){
+    pipeAbort.abort();
+    if(e instanceof UploadError)throw e;
+    uploadFail(502,"upload_stream","분할 데이터 전송 실패. 다시 시도하세요.");
+   }
+  }else{
+   result=await uploadRequest(target.uploadUrl,{method:"POST",headers,body:bytes},s.fileId?"분할 업로드":"파일 업로드");
+  }
   if(typeof result.contentLength==="string"&&/^\d+$/.test(result.contentLength))result.contentLength=Number(result.contentLength);
-  if(result.contentSha1!==sha1||result.contentLength!==bytes.byteLength||(s.fileId?(result.fileId!==s.fileId||result.partNumber!==n):!uploadComplete(result,s)))uploadFail(502,"upload_integrity","B2 업로드 데이터 검증 실패");
+  if(result.contentSha1!==sha1||result.contentLength!==expected||(s.fileId?(result.fileId!==s.fileId||result.partNumber!==n):!uploadComplete(result,s)))uploadFail(502,"upload_integrity","B2 업로드 데이터 검증 실패");
   return json({ok:true,sha1,completed:!s.fileId});
  }
  if(route.endsWith("/finish")){
   const data=await uploadJson(request),sha=data?.sha1;
-  if(!Array.isArray(sha)||sha.length!==partCount(s.size)||sha.some(x=>typeof x!=="string"||!/^[a-f0-9]{40}$/.test(x)))return json({error:"분할 파일 체크섬이 올바르지 않습니다."},400);
+  if(!Array.isArray(sha)||sha.length!==partCount(s.size,s.partSize)||sha.some(x=>typeof x!=="string"||!/^[a-f0-9]{40}$/.test(x)))return json({error:"분할 파일 체크섬이 올바르지 않습니다."},400);
   const existing=await findUploaded(env,s);
   if(existing){
    if(!s.fileId&&existing.contentSha1!==sha[0])uploadFail(409,"upload_conflict","이미 등록된 파일과 데이터가 다릅니다.");
@@ -364,7 +392,7 @@ export async function onRequest({request,env}){
  try{
  if(route==="/api/status"&&method==="GET"){
   const present=name=>typeof env[name]==="string"&&env[name].trim().length>0;
-  return json({configured:!!provider(env)&&secretOK(env),provider:provider(env),authenticated:await authenticated(request,env),uploadConfigured:b2UploadConfigured(env)&&secretOK(env),diagnostics:{revision:"b2-multipart-upload-v2",B2_UPLOAD_KEY_ID:present("B2_UPLOAD_KEY_ID"),B2_UPLOAD_APPLICATION_KEY:present("B2_UPLOAD_APPLICATION_KEY"),B2_BUCKET_ID:present("B2_BUCKET_ID"),B2_KEY_ID:present("B2_KEY_ID"),B2_APPLICATION_KEY:present("B2_APPLICATION_KEY"),HUB_SECRET:present("HUB_SECRET"),HUB_SECRET_minimum_length:secretOK(env),legacy_application_id_present:present("B2_APPLICATION_ID")}});
+  return json({configured:!!provider(env)&&secretOK(env),provider:provider(env),authenticated:await authenticated(request,env),uploadConfigured:b2UploadConfigured(env)&&secretOK(env),diagnostics:{revision:"b2-multipart-upload-v3",B2_UPLOAD_KEY_ID:present("B2_UPLOAD_KEY_ID"),B2_UPLOAD_APPLICATION_KEY:present("B2_UPLOAD_APPLICATION_KEY"),B2_BUCKET_ID:present("B2_BUCKET_ID"),B2_KEY_ID:present("B2_KEY_ID"),B2_APPLICATION_KEY:present("B2_APPLICATION_KEY"),HUB_SECRET:present("HUB_SECRET"),HUB_SECRET_minimum_length:secretOK(env),legacy_application_id_present:present("B2_APPLICATION_ID")}});
  }
  if(route==="/api/login"||route==="/api/logout"){
   if(method!=="POST")return json({error:"Method not allowed"},405);
