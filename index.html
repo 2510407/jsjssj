@@ -137,7 +137,7 @@ window.NDSLite={
   launch(file){if(!this.ready())throw new Error("코어 설정 또는 BIOS 파일을 확인하세요.");if(!file||!file.size||!/\.(nds|zip)$/i.test(file.name))throw new Error("올바른 NDS 또는 ZIP 파일이 아닙니다.");choose(file);if($("start").disabled)throw new Error("게임 파일을 실행할 수 없습니다.");$("start").click();}
 };
 </script>
-<script src="./nds/library.js?v=4" defer></script>
+<script src="./nds/library.js?v=5" defer></script>
 <script src="./psp/touch.js?v=4" defer></script>
 </body>
 </html>
