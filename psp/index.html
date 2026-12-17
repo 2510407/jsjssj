@@ -199,7 +199,7 @@ prepareIsolation();
 if(isolationOK())sessionStorage.removeItem("psp-isolation-reload");
 window.PSPLite={ready:isolationOK,launch(file){if(launching||!isolationOK())throw new Error("PSP 멀티스레드 환경이 아직 준비되지 않았습니다.");if(!file||!file.size||!/\.(iso|cso|pbp)$/i.test(file.name))throw new Error("게임 파일을 실행할 수 없습니다.");choose(file);if($("start").disabled)throw new Error("게임 파일을 실행할 수 없습니다.");$("start").click();}};
 </script>
-<script src="./library.js?v=4" defer></script>
+<script src="./library.js?v=5" defer></script>
 <script src="./touch.js?v=4" defer></script>
 </body>
 </html>
