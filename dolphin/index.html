@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>EMU HUB · Dolphin</title>
-<link rel="stylesheet" href="../psp/library.css?v=4"><link rel="stylesheet" href="./style.css?v=2">
-<script defer src="./player.js?v=2"></script><script defer src="./library.js?v=1"></script>
+<link rel="stylesheet" href="../psp/library.css?v=4"><link rel="stylesheet" href="./style.css?v=3">
+<script defer src="./player.js?v=3"></script><script defer src="./library.js?v=1"></script>
 </head><body>
 <header><a href="../hub/" class="brand">EMU HUB</a><nav aria-label="콘솔 선택"><a id="gc-tab" href="?platform=gc">GameCube</a><a id="wii-tab" href="?platform=wii">Wii</a></nav></header>
 <main>
 <div id="collection">
-<section class="notice"><strong>Dolphin 실험 지원</strong><p id="platform-note">모바일 터치 조작 및 PC 키보드·게임패드 지원. 기기와 게임에 따라 실행 속도가 다릅니다. Wii 리모컨·모션 조작은 아직 지원되지 않습니다.</p><p id="capability" role="status">실행 환경 확인 중…</p></section>
+<section class="notice"><strong>Dolphin 실험 지원</strong><p id="platform-note">모바일 터치 조작 및 PC 키보드·게임패드 지원. 기기와 게임에 따라 실행 속도가 다릅니다. Wii 리모컨·모션 조작은 아직 지원되지 않습니다.</p><p id="capability" role="status">실행 환경 확인 중…</p><label class="launch-mode-label" for="launch-mode">실행 모드</label><select id="launch-mode"><option value="auto">자동 / 게임별 최적화</option><option value="compat">모바일 호환 (Software)</option><option value="safe">안정 모드 (JIT 캐시 끄기)</option></select></section>
 <section id="library" aria-label="게임 라이브러리">
 <div class="lib-hero"><div><p class="tag" id="platform-title">DOLPHIN</p><h1>내 게임</h1><p class="muted">보유한 디스크 파일을 등록하고 실행하세요.</p></div><button id="lib-add" class="lib-primary">＋ 게임 등록</button></div>
 <div class="lib-tools"><input id="lib-search" type="search" placeholder="게임 검색" aria-label="게임 검색"><select id="lib-filter" aria-label="저장 위치"><option value="all">전체</option><option value="local">이 기기</option><option value="cloud">클라우드</option></select><span id="lib-count"></span></div>
@@ -17,7 +17,7 @@
 </div>
 <section id="player" hidden aria-label="Dolphin 플레이어">
 <div class="player-bar"><button id="close-player">← 라이브러리</button><strong id="player-name"></strong><button id="player-fullscreen">전체 화면</button></div>
-<p id="player-status" role="status" aria-live="polite">엔진 준비 중…</p><div id="frame-wrap"><button id="exit-fullscreen" type="button" aria-label="전체 화면 종료">⛶</button></div>
+<div class="player-retry"><select id="player-mode" aria-label="실행 모드"><option value="auto">자동 / 게임별 최적화</option><option value="compat">모바일 호환 (Software)</option><option value="safe">안정 모드 (JIT 캐시 끄기)</option></select><button id="retry-player" type="button">↻ 재시작</button></div><p id="player-status" role="status" aria-live="polite">엔진 준비 중…</p><div id="frame-wrap"><button id="exit-fullscreen" type="button" aria-label="전체 화면 종료">⛶</button></div>
 <p class="muted">종료 전에 게임 저장이나 엔진의 DL State 기능으로 세이브 파일을 내보내세요. 클라우드 세이브는 지원하지 않습니다.</p>
 </section>
 <footer>공개 소스 <a href="https://github.com/dougchansan/wasm-dolphin/tree/f12a2ac0056aae4aee8498474c479d9c3b8872d8" target="_blank" rel="noopener noreferrer">wasm-dolphin</a> · <a href="./engine-v1/LICENSE.txt">GPL 라이선스</a> · 게임 파일은 포함되지 않습니다.</footer>

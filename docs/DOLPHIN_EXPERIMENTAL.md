@@ -38,3 +38,21 @@ deployed browser with the user's legally obtained disc image.
 `node tests/dolphin-controls.test.mjs`, `node tests/dolphin-proxy.test.mjs` and `node tests/b2-upload.test.mjs`.
 Check `/api/status` for revision `b2-multipart-upload-v4-dolphin`.
 No new B2 environment variables are required.
+
+## Startup/recovery profiles
+
+Mobile devices default to **mobile compatibility**: explicit software rasterizer,
+WebGL presentation (Canvas 2D if unavailable), half-sized presentation; JIT and
+its normal cache remain enabled. This prevents the upstream per-game desktop
+WebGPU hardware choice (for example, GALE01) from overriding the mobile route.
+Desktop defaults to **auto**, preserving the upstream game-specific policy.
+
+If the display is corrupted or stalls, choose **safe** and restart: the same
+File is retained in the player, the old iframe is removed, and the new core
+uses software rendering, Canvas 2D presentation and `nojitcache=1`. This
+skips optional persistent compiled-JIT caching, not JIT itself or the B2 game
+cache. Restarting discards unsaved game progress. Neither mode guarantees a
+particular FPS or game compatibility. A boot acceptance is not proof of a
+correct rendered frame. The IDB write status alone does not establish a stall.
+
+Smoke test: `node tests/dolphin-launch-recovery.test.mjs`.
