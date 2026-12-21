@@ -1,7 +1,9 @@
 {
   "version": 1,
   "include": [
-    "/api/*"
+    "/api/*",
+    "/dolphin/engine-v1/src/*",
+    "/dolphin/engine-v1/cores/*"
   ],
   "exclude": []
 }

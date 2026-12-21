@@ -140,4 +140,25 @@ const aborted=(await (await start("psp","cancel.iso",partSize+1)).json());
 assert.equal((await submit("psp","cancel",aborted.ticket,{})).status,200);
 assert.equal(pending.size,0);
 assert.equal(streamUploads,big.parts+1);
+// Separate GameCube/Wii catalogs and scoped download tickets; fake bytes only.
+for(const [platform,name,other] of [["gc","test.gcm","wii"],["wii","test.wbfs","gc"]]){
+ const created=await start(platform,name,12,"Dolphin test");
+ assert.equal(created.status,200,await created.clone().text());
+ const upload=await created.json();
+ assert.equal((await submit(other,"part",upload.ticket,new Uint8Array(12),"&part=1")).status,403);
+ const result=await submit(platform,"part",upload.ticket,new Uint8Array(12),"&part=1");
+ assert.equal(result.status,200);
+ const part=await result.json();
+ assert.equal((await submit(platform,"finish",upload.ticket,{sha1:[part.sha1]})).status,200);
+ const catalog=await(await send("/api/library?platform="+platform,{cookie})).json();
+ assert.equal(catalog.games.length,1);
+ assert.equal(catalog.games[0].filename,name);
+ assert.equal((await send(catalog.games[0].url,{cookie})).status,200);
+ assert.notEqual((await send(catalog.games[0].url.replace("platform="+platform,"platform="+other),{cookie})).status,200);
+}
+assert.equal((await start("wii","wrong.gcm",12)).status,400);
+assert.equal((await start("gc","wrong.wbfs",12)).status,400);
+assert.equal((await(await send("/api/library?platform=nds",{cookie})).json()).games.length,1);
+assert.equal((await(await send("/api/library?platform=psp",{cookie})).json()).games.length,1);
+console.log("PASS: GameCube/Wii upload, catalog, download, extension validation and platform isolation.");
 console.log("PASS: auth, scope, input validation, small ROM, 520MiB multipart, retry, finish recovery, catalog, download, abort.");

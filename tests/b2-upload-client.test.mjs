@@ -3,21 +3,21 @@ import vm from "node:vm";
 import {readFile} from "node:fs/promises";
 
 const partSize=10*1024*1024;
-for(const path of ["psp/library.js","nds/library.js"]){
+for(const [path,platform] of [["psp/library.js","psp"],["nds/library.js","nds"],["dolphin/library.js","gc"],["dolphin/library.js","wii"]]){
  const source=await readFile(new URL("../"+path,import.meta.url),"utf8");
- const section=source.slice(source.indexOf("const PLATFORM=KEY.split"),source.indexOf("loadLocal();setupStatsUI();"));
+ const section=(path.startsWith("dolphin")?"const PLATFORM=KEY.split(\"-\")[0];\n":"")+source.slice(source.indexOf(path.startsWith("dolphin")?"let pausedUpload=null;":"const PLATFORM=KEY.split"),source.indexOf("loadLocal();setupStatsUI();"));
  let responses=[],attempts=0,actions=[],mode="queue",failSecond=false,startCount=0,delays=[],logs=[];
  const fakeElement=()=>({hidden:false,disabled:false,append(){},after(){},value:""});
  const elements=new Map();
  const context=vm.createContext({
-  KEY:path.startsWith("psp")?"psp-library-v1":"nds-library-v1",busy:false,editing:null,favoriteOnly:false,
+  KEY:platform+"-library-v1",busy:false,editing:null,favoriteOnly:false,
   $:id=>{if(!elements.has(id))elements.set(id,fakeElement());return elements.get(id);},
   el:fakeElement,button:fakeElement,location:{hostname:"emuhub.pages.dev"},crypto,Blob,Uint8Array,Math,Date,Error,Number,Array,
   message:(...args)=>logs.push(args[0]),progress(){},clearProgress(){},setBusy(v){context.busy=v;},storageInfo(){},loadCloud:async()=>true,confirm:()=>true,
   setTimeout:(fn,delay)=>{delays.push(delay);fn();},
   fetch:async(url,init)=>{
    attempts++;const u=new URL(url,"https://emuhub.pages.dev"),action=u.pathname.split("/").pop(),part=Number(u.searchParams.get("part"));
-   actions.push({action,part});
+   assert.equal(u.searchParams.get("platform"),platform);actions.push({action,part});
    if(mode==="queue")return responses.shift();
    if(action==="start"){startCount++;return Response.json({ticket:"test-ticket",partSize,parts:2});}
    if(action==="part"){
@@ -53,4 +53,4 @@ for(const path of ["psp/library.js","nds/library.js"]){
  assert.equal(vm.runInContext("pausedUpload",context),null);
  assert.deepEqual(actions.map(x=>[x.action,x.part]),[["part",2],["finish",0]]);
 }
-console.log("PASS: PSP/NDS 503 retry, Retry-After, config error, interrupted upload resume.");
+console.log("PASS: PSP/NDS/GameCube/Wii 503 retry, Retry-After, config error, interrupted upload resume.");

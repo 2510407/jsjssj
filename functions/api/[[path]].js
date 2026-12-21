@@ -1,6 +1,6 @@
 const cookieName="emu_hub_session";
 const enc=new TextEncoder();
-const allowed={nds:/\.(nds|zip)$/i,psp:/\.(iso|cso|pbp)$/i};
+const allowed={nds:/\.(nds|zip)$/i,psp:/\.(iso|cso|pbp)$/i,gc:/\.(iso|gcm|rvz)$/i,wii:/\.(iso|rvz|wbfs)$/i};
 const validPlatform=p=>Object.hasOwn(allowed,p);
 const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,"0")).join("");
 const hash=async s=>hex(await crypto.subtle.digest("SHA-256",enc.encode(s)));
@@ -392,7 +392,7 @@ export async function onRequest({request,env}){
  try{
  if(route==="/api/status"&&method==="GET"){
   const present=name=>typeof env[name]==="string"&&env[name].trim().length>0;
-  return json({configured:!!provider(env)&&secretOK(env),provider:provider(env),authenticated:await authenticated(request,env),uploadConfigured:b2UploadConfigured(env)&&secretOK(env),diagnostics:{revision:"b2-multipart-upload-v3",B2_UPLOAD_KEY_ID:present("B2_UPLOAD_KEY_ID"),B2_UPLOAD_APPLICATION_KEY:present("B2_UPLOAD_APPLICATION_KEY"),B2_BUCKET_ID:present("B2_BUCKET_ID"),B2_KEY_ID:present("B2_KEY_ID"),B2_APPLICATION_KEY:present("B2_APPLICATION_KEY"),HUB_SECRET:present("HUB_SECRET"),HUB_SECRET_minimum_length:secretOK(env),legacy_application_id_present:present("B2_APPLICATION_ID")}});
+  return json({configured:!!provider(env)&&secretOK(env),provider:provider(env),authenticated:await authenticated(request,env),uploadConfigured:b2UploadConfigured(env)&&secretOK(env),diagnostics:{revision:"b2-multipart-upload-v4-dolphin",B2_UPLOAD_KEY_ID:present("B2_UPLOAD_KEY_ID"),B2_UPLOAD_APPLICATION_KEY:present("B2_UPLOAD_APPLICATION_KEY"),B2_BUCKET_ID:present("B2_BUCKET_ID"),B2_KEY_ID:present("B2_KEY_ID"),B2_APPLICATION_KEY:present("B2_APPLICATION_KEY"),HUB_SECRET:present("HUB_SECRET"),HUB_SECRET_minimum_length:secretOK(env),legacy_application_id_present:present("B2_APPLICATION_ID")}});
  }
  if(route==="/api/login"||route==="/api/logout"){
   if(method!=="POST")return json({error:"Method not allowed"},405);
@@ -413,7 +413,7 @@ export async function onRequest({request,env}){
  if(!await authenticated(request,env))return json({error:"로그인 필요"},401);
  const platform=url.searchParams.get("platform");if(!validPlatform(platform))return json({error:"Invalid platform"},400);
  if(provider(env)==="b2")return await b2Api(env,url,route,platform);
- if(provider(env)==="drive")return await driveApi(env,url,route,platform);
+ if(provider(env)==="drive"){if(!["nds","psp"].includes(platform))return json({error:"GameCube/Wii는 B2 또는 R2 저장소가 필요합니다."},503);return await driveApi(env,url,route,platform);}
  if(route==="/api/library"){
   let cursor,games=[];do{
    const page=await env.GAMES.list({prefix:platform+"/",cursor,limit:1000});
