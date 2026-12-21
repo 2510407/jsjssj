@@ -13,13 +13,31 @@
  const issues=[];
  if(!window.crossOriginIsolated||typeof SharedArrayBuffer==="undefined")issues.push("멀티스레드 격리 헤더(COOP/COEP)");
  if(typeof WebAssembly==="undefined")issues.push("WebAssembly");
- if(!navigator.gpu)issues.push("WebGPU");
+ // WebGPU is optional: the pinned core supports software rendering with WebGL/Canvas presentation.
+ const hasGPU=!!navigator.gpu;
+ let presenter="webgl";
+ if(!hasGPU){try{const canvas=document.createElement("canvas");const gl=canvas.getContext("webgl2")||canvas.getContext("webgl");if(!gl)presenter="2d";else gl.getExtension("WEBGL_lose_context")?.loseContext();}catch{presenter="2d";}}
  if(!navigator.storage?.getDirectory)issues.push("OPFS");
  if(location.hostname.endsWith(".github.io"))issues.push("Cloudflare Pages 엔진 경로");
  const cap=$("capability");
- cap.textContent=issues.length?"실행 환경 미지원: "+issues.join(", "):"필수 브라우저 기능 확인 완료 · 실제 속도는 기기에 따라 다릅니다.";
+ cap.textContent=issues.length?"실행 환경 미지원: "+issues.join(", "):(hasGPU?"필수 브라우저 기능 확인 완료 · 실제 속도는 기기에 따라 다릅니다.":"WebGPU 없음 · 소프트웨어 렌더링 / "+(presenter==="webgl"?"WebGL":"Canvas 2D")+" 모드로 실행을 시도합니다.");
  cap.className=issues.length?"bad":"good";
  let session=null;
+ const keyCodes=new Set(["KeyX","KeyZ","KeyV","KeyB","Enter","KeyQ","KeyE","KeyC","ArrowUp","ArrowDown","ArrowLeft","ArrowRight","KeyW","KeyS","KeyA","KeyD","KeyI","KeyK","KeyJ","KeyL"]);
+ const forwarded=new Set();
+ const messageFrame=(data)=>session?.frame.contentWindow?.postMessage({channel:"emu-dolphin-v1",...data},location.origin);
+ function releaseForwarded(){forwarded.clear();messageFrame({type:"keys-release"});}
+ // The iframe handles its own keyboard; when focus is on the host page,
+ // send only the mapped game keys. Clear on focus loss / tab switching.
+ for(const type of ["keydown","keyup"])window.addEventListener(type,e=>{
+  if(!session?.running||!keyCodes.has(e.code))return;
+  const down=type==="keydown";
+  if(!down){if(forwarded.delete(e.code)){e.preventDefault();messageFrame({type:"key",code:e.code,down:false});}return;}
+  if(e.ctrlKey||e.metaKey||e.altKey||e.target?.closest?.("input,select,textarea,[contenteditable=true]")||e.code==="Enter"&&e.target?.closest?.("button,a"))return;
+  e.preventDefault();if(!e.repeat){forwarded.add(e.code);messageFrame({type:"key",code:e.code,down:true});}
+ },true);
+ window.addEventListener("blur",releaseForwarded);
+ document.addEventListener("visibilitychange",()=>{if(document.hidden)releaseForwarded();});
  const playerStatus=(s,error=false)=>{$("player-status").textContent=s;$("player-status").classList.toggle("bad",error);};
  const updateStart=()=>{$("start").disabled=!!issues.length||!!session||!$("rom").files[0];};
  function timeout(s,ms,message){clearTimeout(s.timer);s.timer=setTimeout(()=>fail(s,message),ms);}
@@ -27,10 +45,10 @@
  function close(force=false){
   const s=session;if(!s)return;
   if(!force&&!confirm("게임을 종료할까요? 내보내지 않은 세이브는 손실될 수 있습니다."))return;
-  clearTimeout(s.timer);session=null;s.frame.remove();
+  releaseForwarded();clearTimeout(s.timer);session=null;s.frame.remove();document.body.classList.remove("dolphin-playing");if(document.fullscreenElement=== $("frame-wrap"))document.exitFullscreen().catch(()=>{});
   if(!s.running&&!s.failed)s.reject(Error("실행을 취소했습니다."));
   if(s.running)window.dispatchEvent(new Event("emu-game-exit"));
-  $("player").hidden=true;$("collection").hidden=false;updateStart();
+  $("player").classList.remove("immersive");$("player").hidden=true;$("collection").hidden=false;updateStart();
  }
  function launch(file){
   if(issues.length)return Promise.reject(Error(cap.textContent));
@@ -38,11 +56,15 @@
   if(!(file instanceof File)||!file.size||!valid(file.name))return Promise.reject(Error("지원되는 디스크 파일을 선택하세요."));
   return new Promise((resolve,reject)=>{
    const frame=document.createElement("iframe");
-   frame.title=platform+" Dolphin 플레이어";frame.allow="fullscreen; autoplay; cross-origin-isolated";frame.allowFullscreen=true;
+   frame.title=platform+" Dolphin 플레이어";frame.allow="fullscreen; autoplay; gamepad; cross-origin-isolated";frame.allowFullscreen=true;
    const s=session={frame,file,resolve,reject,running:false,failed:false,phase:"loading",timer:null};
    $("player-name").textContent=file.name;$("collection").hidden=true;$("player").hidden=false;
-   playerStatus("Dolphin 엔진 준비 중…");frame.src="./engine-v1/";
-   $("frame-wrap").replaceChildren(frame);$("player").scrollIntoView({block:"start"});
+   document.body.classList.add("dolphin-playing");
+   playerStatus("Dolphin 엔진 준비 중…");
+   const query=new URLSearchParams({platform:wii?"wii":"gc",ui:"2"});
+   if(!hasGPU){query.set("video","software");query.set("presenter",presenter);}
+   frame.src="./engine-v1/?"+query;
+   $("frame-wrap").replaceChildren(frame,$("exit-fullscreen"));$("player").scrollIntoView({block:"start"});
    $("rom").value="";updateStart();timeout(s,120000,"엔진 로딩 시간이 초과되었습니다. 다시 시도하거나 네트워크를 확인하세요.");
   });
  }
@@ -56,12 +78,14 @@
    s.phase="booting";playerStatus("실제 Dolphin 코어 로딩 및 디스크 부팅 중…");timeout(s,300000,"부팅 시간이 초과되었습니다. 게임 형식, 네트워크, 기기 메모리를 확인하세요.");
   }else if(type==="running"&&s.phase==="booting"){
    clearTimeout(s.timer);s.running=true;s.phase="running";playerStatus("Dolphin 코어 부팅 승인 · 게임별 호환성 및 FPS는 다를 수 있습니다.");window.dispatchEvent(new Event("emu-game-start"));s.resolve();
-  }else if(type==="error")fail(s,String(message||"Dolphin 엔진 실행 실패"));
+  }else if(type==="fullscreen-exit"&&document.fullscreenElement=== $("frame-wrap"))document.exitFullscreen().catch(()=>{});else if(type==="error")fail(s,String(message||"Dolphin 엔진 실행 실패"));
  });
  $("rom").addEventListener("change",updateStart);
  $("start").addEventListener("click",async()=>{try{$("local-status").textContent="";await launch($("rom").files[0]);}catch(e){$("local-status").textContent=e.message;}});
  $("close-player").addEventListener("click",()=>close());
- $("player-fullscreen").addEventListener("click",async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await $("frame-wrap").requestFullscreen();}catch(e){playerStatus("전체 화면을 사용할 수 없습니다: "+e.message,true);}});
+ $("player-fullscreen").addEventListener("click",async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else if($("frame-wrap").requestFullscreen)await $("frame-wrap").requestFullscreen();else throw Error("브라우저가 네이티브 전체 화면을 지원하지 않습니다.");}catch(e){$("player").classList.toggle("immersive");playerStatus("브라우저 화면에 맞춘 전체 화면 모드를 전환했습니다.");}finally{releaseForwarded();session?.frame.focus();}});
+ $("exit-fullscreen").addEventListener("click",()=>{if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});else $("player").classList.remove("immersive");session?.frame.focus();});
+ document.addEventListener("fullscreenchange",releaseForwarded);
  window.DolphinLite={ready:()=>!issues.length&&!session,launch};
  updateStart();
 })();

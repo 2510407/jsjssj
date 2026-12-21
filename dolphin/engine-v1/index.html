@@ -6,6 +6,7 @@
     <title>wasm-dolphin</title>
     <link rel="icon" href="data:,">
     <link rel="stylesheet" href="./src/styles.css">
+    <link rel="stylesheet" href="./controller.css?v=1">
   </head>
   <body>
     <div class="app-shell">
@@ -72,7 +73,7 @@
             <div class="crt-footer">
               <span class="power-light"></span>
               <div class="transport" aria-label="Playback controls">
-                <label class="file-button tip" data-tip="Open a GameCube disc image">
+                <label class="file-button tip" data-tip="Open a GameCube or Wii disc image">
                   <span class="glyph" aria-hidden="true">&#x23CF;</span>
                   <span class="btn-text">Open disc</span>
                   <input id="romInput" type="file" accept=".iso,.gcm,.rvz,.wbfs,.wad,.dol,.elf">
@@ -410,7 +411,7 @@
                             </main>
                             </div>
                             
-                            <script type="module" src="./bridge.js"></script>
+                            <script type="module" src="./bridge.js?v=2"></script>
                             <footer style="padding:12px;font-size:12px;text-align:center">wasm-dolphin · GPL-2.0-or-later · <a href="https://github.com/dougchansan/wasm-dolphin/tree/f12a2ac0056aae4aee8498474c479d9c3b8872d8" target="_blank" rel="noopener noreferrer">Corresponding source / build</a> · <a href="./LICENSE.txt">License</a></footer>
   </body>
                             </html>

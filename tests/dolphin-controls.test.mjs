@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {BUTTONS,NEUTRAL,KEYS,knownKey,stickFromPoint,mixPadState,samePadState,controlsFromSources} from "../dolphin/engine-v1/pad-state.js";
+const set=(...items)=>new Set(items);
+// Input values are Dolphin's real button bitmask and analog byte fields.
+assert.deepEqual(stickFromPoint(0,0,40),{x:128,y:128,dx:0,dy:0});
+assert.deepEqual(stickFromPoint(3,3,60),{x:128,y:128,dx:0,dy:0});
+assert.equal(stickFromPoint(80,0,40).x,224);
+assert.equal(stickFromPoint(-80,0,40).x,32);
+assert.equal(stickFromPoint(0,-80,40).y,224);
+assert.equal(stickFromPoint(0,80,40).y,32);
+const diagonal=stickFromPoint(40,-40,40);
+assert.ok(diagonal.x>128&&diagonal.y>128&&diagonal.x<224);
+const half=stickFromPoint(20,0,40);
+assert.ok(half.x>128&&half.x<224);
+assert.deepEqual(controlsFromSources(set("KeyW","KeyX"),set("KeyE"),["B","Y"]),set("STICK_UP","A","R","B","Y"));
+const physical={...NEUTRAL,mask:BUTTONS.Z,cStickX:143};
+let mixed=mixPadState(physical,set("A","L","D_UP","STICK_UP"));
+assert.equal(mixed.mask,BUTTONS.Z|BUTTONS.A|BUTTONS.L|BUTTONS.D_UP|BUTTONS.STICK_UP);
+assert.equal(mixed.stickY,224);assert.equal(mixed.analogA,255);assert.equal(mixed.triggerLeft,255);assert.equal(mixed.cStickX,143);
+mixed=mixPadState(physical,set("STICK_UP","STICK_DOWN"));assert.equal(mixed.stickY,128);
+mixed=mixPadState({...physical,mask:BUTTONS.Z|BUTTONS.STICK_LEFT},set("STICK_UP","B","R"),{main:half,c:diagonal});
+assert.equal(mixed.stickX,half.x);assert.equal(mixed.stickY,half.y);assert.equal(mixed.cStickX,diagonal.x);assert.equal(mixed.cStickY,diagonal.y);
+assert.equal(mixed.mask,BUTTONS.Z|BUTTONS.B|BUTTONS.R);
+assert.equal(mixed.analogB,255);assert.equal(mixed.triggerRight,255);
+// Releasing touch/keyboard restores the native gamepad and neutral triggers.
+assert.deepEqual(mixPadState(physical,set()),physical);
+assert.deepEqual(mixPadState(NEUTRAL,set()),NEUTRAL);
+assert.equal(samePadState(NEUTRAL,{...NEUTRAL}),true);
+assert.equal(samePadState(NEUTRAL,{...NEUTRAL,mask:BUTTONS.A}),false);
+assert.equal(knownKey("toString"),false);assert.equal(knownKey("KeyW"),true);
+const player=await readFile(new URL("../dolphin/player.js",import.meta.url),"utf8");
+const keyList=JSON.parse(player.match(/new Set\((\["KeyX"[^\n]+?\])\)/)[1]);
+assert.deepEqual(new Set(keyList),new Set(Object.keys(KEYS)));
+// Verify the input bridge is installed and actual input method is wrapped.
+const bridge=await readFile(new URL("../dolphin/engine-v1/bridge.js",import.meta.url),"utf8");
+const controller=await readFile(new URL("../dolphin/engine-v1/controller.js",import.meta.url),"utf8");
+assert.match(bridge,/installController\(window\.__host/);
+assert.match(controller,/host\.setInputState=state=>/);
+for(const event of ["pointercancel","lostpointercapture","visibilitychange","fullscreenchange","blur"])assert.ok(controller.includes(event));
+console.log("PASS: Dolphin real bitmasks/analog ranges, dual sticks, keyboard + touch + gamepad merge, release, input bridge.");

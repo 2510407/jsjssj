@@ -1,5 +1,7 @@
 // GPL-2.0-or-later. EMU HUB adapter for the pinned wasm-dolphin frontend.
+import {installController} from "./controller.js?v=1";
 const channel="emu-dolphin-v1";
+let controller;
 const send=(type,message)=>{if(parent!==window)parent.postMessage({channel,type,message},location.origin);};
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 let pending=false;
@@ -15,7 +17,7 @@ async function boot(file,button){
    const status=document.getElementById("statusPill"),note=document.getElementById("mountNote");
    if(status?.classList.contains("error"))throw Error(status.textContent);
    if(host.mode==="dolphin"&&host.game?.fullCore&&host.game?.coreBoot?.accepted&&note?.textContent.includes("active")&&!note.textContent.includes("Demo WASM")){
-    button.parentElement.remove();send("running");return;
+    button.parentElement.remove();controller?.focus();send("running");return;
    }
    if(/fallback|disc mounted for adapter/i.test(status?.textContent||""))throw Error(status.textContent+" · 실제 Dolphin 디스크 부팅 실패");
    if(host.mode==="dolphin"&&host.game?.coreBoot&&!host.game.coreBoot.accepted&&note?.textContent.includes("active")&&!note.textContent.includes("Demo WASM"))throw Error(host.game.coreStatus||"디스크 부팅이 승인되지 않았습니다.");
@@ -35,6 +37,7 @@ try{
  }
  if(!window.__host?.running)throw Error("Dolphin 초기화 시간 초과");
  if(!await window.__host.adapterAvailable())throw Error("Dolphin 코어 파일을 불러오지 못했습니다.");
+ controller=installController(window.__host,{channel});
  if(parent!==window){
   window.addEventListener("message",e=>{
    if(e.source!==parent||e.origin!==location.origin||e.data?.channel!==channel||e.data.type!=="mount"||pending||!(e.data.file instanceof File)||!e.data.file.size)return;

@@ -1,0 +1,78 @@
+/* EMU HUB's virtual pad is independent of the original frontend's two-button pad. */
+.touch-controls{display:none!important}
+#dropZone{--emu-pad-scale:1;--emu-pad-opacity:.76;--unit:calc(clamp(64px,18vmin,108px)*var(--emu-pad-scale));--pad-bg:#263247;--pad-border:#c7dbff89;position:relative}
+.emu-touch-pad[hidden],.emu-pad-settings[hidden]{display:none!important}
+.emu-touch-pad{position:relative;z-index:6;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:end;padding:8px 4px 4px;user-select:none;-webkit-user-select:none;touch-action:none}
+.emu-pad-side{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0}
+.emu-pad-mid{display:flex;align-items:end;justify-content:center;padding-bottom:5px}
+.emu-shoulders{display:flex;justify-content:center;gap:6px;width:var(--unit)}
+.emu-touch-pad .emu-pad-btn,.emu-stick-ring{touch-action:none;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+.emu-touch-pad .emu-pad-btn{display:flex;align-items:center;justify-content:center;margin:0;padding:0;min-width:0;min-height:0;border-radius:9px;border:1px solid var(--pad-border);background:var(--pad-bg);color:#f4f8ff;font:700 clamp(12px,3vmin,17px) system-ui,sans-serif;opacity:var(--emu-pad-opacity);box-shadow:0 2px 5px #0005;cursor:pointer;line-height:1;transition:opacity .1s,background .1s}
+.emu-touch-pad .emu-pad-btn.held{background:#7b9bff;opacity:1!important;color:#0a1429;border-color:#f4f8ff;box-shadow:0 0 12px #86a9ff88}
+.emu-touch-pad .shoulder{height:calc(var(--unit)*.39);flex:1;min-width:30px}
+.emu-touch-pad .start{height:30px;border-radius:20px;padding:0 8px;font-size:10px;letter-spacing:.04em}
+.emu-stick{position:relative;width:var(--unit);height:var(--unit)}
+.emu-stick-ring{position:absolute;inset:0;border-radius:50%;border:1px solid #a7bedf9c;background:radial-gradient(circle,#25345070 0%,#101827c9 85%);opacity:var(--emu-pad-opacity);box-shadow:inset 0 0 12px #0009;display:grid;place-items:center}
+.emu-stick-ring:active{opacity:1}
+.emu-stick-knob{--dx:0px;--dy:0px;width:49%;height:49%;border-radius:50%;background:#a0b2d0;border:2px solid #d5e6ff;box-shadow:0 2px 7px #0009;transform:translate(var(--dx),var(--dy));display:grid;place-items:center;font:800 16px system-ui;color:#3e3313;pointer-events:none}
+.emu-stick-c .emu-stick-knob{background:#eac46c;border-color:#ffe2a2}
+.emu-stick-label{position:absolute;bottom:2px;left:50%;transform:translateX(-50%);font:600 9px system-ui;color:#e0e9fb;pointer-events:none;white-space:nowrap;text-shadow:0 1px 3px #000}
+.emu-dpad{width:var(--unit);height:var(--unit);display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);gap:2px}
+.emu-dpad .up{grid-area:1/2}.emu-dpad .left{grid-area:2/1}.emu-dpad .right{grid-area:2/3}.emu-dpad .down{grid-area:3/2}
+.emu-face{width:var(--unit);height:var(--unit);display:grid;grid-template:repeat(2,1fr)/repeat(2,1fr);gap:4px}
+.emu-face .emu-pad-btn{border-radius:50%}.emu-face .a{background:#286e58}.emu-face .b{background:#a94353}.emu-face .x,.emu-face .y{background:#42516e}
+.emu-pad-tools{display:flex;gap:5px;justify-content:flex-end;margin:5px 0 0;position:relative;z-index:9}
+.emu-pad-tools button,.emu-pad-settings button,.emu-pad-settings select{font:650 12px system-ui;border:1px solid #a6b9dc44;border-radius:8px;color:#eef4ff;background:#202c40;padding:8px 10px;white-space:nowrap;cursor:pointer}
+.emu-pad-tools .emu-pad-exit{display:none}
+.emu-pad-settings{position:absolute;z-index:30;top:12px;left:50%;transform:translateX(-50%);width:min(94%,390px);max-height:calc(100% - 20px);overflow:auto;padding:16px;border:1px solid #7891bd88;border-radius:14px;background:#111b2bee;color:#f2f6ff;box-shadow:0 15px 40px #000a;backdrop-filter:blur(10px);touch-action:pan-y}
+.emu-settings-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
+.emu-pad-options{display:grid;gap:12px}.emu-pad-options select{width:100%}
+.emu-range{display:grid;gap:5px;font:500 13px system-ui}.emu-range-title{display:flex;justify-content:space-between}.emu-range input{width:100%;accent-color:#91b1ff;touch-action:pan-x}
+.emu-pad-settings h3{font:700 13px system-ui;margin:18px 0 8px}.emu-key-grid{display:grid;grid-template-columns:auto 1fr;gap:6px 10px;font:500 12px system-ui;align-items:center}
+.emu-key-grid kbd{font:600 12px ui-monospace,monospace;text-align:right;color:#a8bfff}.emu-input-note{font:400 11px/1.5 system-ui;color:#aebdd9;margin:12px 0 0}
+#screen:focus{outline:none}
+#dropZone:fullscreen .emu-pad-tools{position:absolute;top:8px;right:8px;margin:0}
+#dropZone:fullscreen .emu-pad-exit{display:block}
+#dropZone:fullscreen .emu-touch-pad{position:absolute;bottom:8px;left:8px;right:8px;width:auto;padding:0;pointer-events:none}
+#dropZone:fullscreen .emu-touch-pad :is(.emu-pad-btn,.emu-stick-ring){pointer-events:auto}
+#dropZone:fullscreen .emu-pad-side:nth-child(1){justify-self:start}
+#dropZone:fullscreen .emu-pad-side:last-child{justify-self:end}
+.emu-mobile .play-area{padding:7px;gap:4px}
+.emu-mobile .crt-set{width:100%;min-width:0;max-width:100%;padding:5px;border-radius:8px}
+.emu-mobile .crt-bezel{padding:3px}
+.emu-mobile .topbar{padding:6px 8px;align-items:center}
+.emu-mobile .topbar .brand h1{font-size:14px}.emu-mobile .topbar .brand p{font-size:10px}
+.emu-mobile .topbar .mark{display:none}.emu-mobile .topbar-actions{gap:4px}
+.emu-mobile .topbar-actions button{padding:5px 6px;min-width:0;min-height:26px;font-size:10px}
+.emu-mobile .topbar .status-pill{font-size:10px;max-width:115px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.emu-mobile .crt-footer{padding:3px 0;gap:4px}.emu-mobile .transport{display:flex;flex-wrap:wrap;gap:3px}
+.emu-mobile .transport :is(button,label){padding:4px 6px;min-width:0;min-height:25px}
+.emu-mobile .lcd-strip{padding:2px 6px;font-size:10px}
+.emu-mobile .aspect-select{max-width:68px}.emu-mobile .volume-dial{display:none}
+.emu-mobile .emu-controls-shortcut{display:none}
+.emu-mobile #dropZone:fullscreen{padding:0;border:0;border-radius:0}
+@media (orientation:landscape) and (pointer:coarse), (orientation:landscape) and (max-height:500px){
+ #dropZone.emu-touch-active{--unit:calc(clamp(57px,19vmin,96px)*var(--emu-pad-scale))}
+ .emu-mobile .crt-set{width:min(100%,calc((100dvh - 65px)*16/9));}
+ #dropZone.emu-touch-active .emu-touch-pad{position:absolute;left:4px;right:4px;bottom:4px;width:auto;pointer-events:none;padding:0}
+ #dropZone.emu-touch-active .emu-touch-pad :is(.emu-pad-btn,.emu-stick-ring){pointer-events:auto}
+ #dropZone.emu-touch-active .emu-pad-side:first-child{justify-self:start}
+ #dropZone.emu-touch-active .emu-pad-side:last-child{justify-self:end}
+ #dropZone.emu-touch-active .emu-pad-tools{position:absolute;top:3px;right:3px;margin:0}
+ .emu-mobile .lcd-strip,.emu-mobile .crt-footer{display:none}
+ .emu-mobile .crt-bezel{border:0;padding:0}
+ .emu-mobile .topbar{padding:3px 6px}
+}
+@media (orientation:portrait){
+ #dropZone:fullscreen.emu-touch-active{flex-direction:column;justify-content:flex-start;align-items:stretch}
+ #dropZone:fullscreen.emu-touch-active .crt-bezel{flex:1;height:auto;min-height:0}
+ #dropZone:fullscreen.emu-touch-active .screen-viewport{width:100%;max-height:100%}
+ #dropZone:fullscreen.emu-touch-active .emu-touch-pad{position:relative;left:auto;right:auto;bottom:auto;margin:0 8px 10px;flex:none}
+}
+@media (orientation:landscape) and (pointer:coarse), (orientation:landscape) and (max-height:500px){
+ .emu-mobile .crt-set{width:100%;display:grid;justify-items:center;align-content:center;min-height:calc(100dvh - 45px)}
+ .emu-mobile .crt-bezel{width:min(100%,calc((100dvh - 48px)*16/9))}
+ .emu-mobile #dropZone:fullscreen .crt-bezel{width:100%}
+}
+
+.emu-pad-quick{display:flex;flex-wrap:wrap;gap:5px;margin-top:12px}.emu-pad-quick button{flex:1;padding:7px 5px;font-size:10px}
