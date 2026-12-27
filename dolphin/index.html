@@ -2,8 +2,9 @@
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>EMU HUB · Dolphin</title>
 <link rel="stylesheet" href="../psp/library.css?v=4"><link rel="stylesheet" href="./style.css?v=3">
 <script defer src="./player.js?v=3"></script><script defer src="./library.js?v=1"></script>
-</head><body>
-<header><a href="../hub/" class="brand">EMU HUB</a><nav aria-label="콘솔 선택"><a id="gc-tab" href="?platform=gc">GameCube</a><a id="wii-tab" href="?platform=wii">Wii</a></nav></header>
+<link rel="stylesheet" href="../ui/dashboard.css?v=1">
+</head><body class="emu-shell" data-platform="dolphin">
+<header class="shell-header"><a href="../hub/" class="shell-brand" aria-label="EMU HUB 홈"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><b>EMU<span>HUB</span></b></a><nav class="shell-nav" aria-label="콘솔 메뉴"><a href="../hub/">홈</a><a href="../?platform=nds">DS</a><a href="../psp/">PSP</a><a id="gc-tab" href="?platform=gc">GameCube</a><a id="wii-tab" href="?platform=wii">Wii</a><a href="../hub/#settings">설정</a></nav></header>
 <main>
 <div id="collection">
 <section class="notice"><strong>Dolphin 실험 지원</strong><p id="platform-note">모바일 터치 조작 및 PC 키보드·게임패드 지원. 기기와 게임에 따라 실행 속도가 다릅니다. Wii 리모컨·모션 조작은 아직 지원되지 않습니다.</p><p id="capability" role="status">실행 환경 확인 중…</p><label class="launch-mode-label" for="launch-mode">실행 모드</label><select id="launch-mode"><option value="auto">자동 / 게임별 최적화</option><option value="compat">모바일 호환 (Software)</option><option value="safe">안정 모드 (JIT 캐시 끄기)</option></select></section>
@@ -21,4 +22,5 @@
 <p class="muted">종료 전에 게임 저장이나 엔진의 DL State 기능으로 세이브 파일을 내보내세요. 클라우드 세이브는 지원하지 않습니다.</p>
 </section>
 <footer>공개 소스 <a href="https://github.com/dougchansan/wasm-dolphin/tree/f12a2ac0056aae4aee8498474c479d9c3b8872d8" target="_blank" rel="noopener noreferrer">wasm-dolphin</a> · <a href="./engine-v1/LICENSE.txt">GPL 라이선스</a> · 게임 파일은 포함되지 않습니다.</footer>
-</main></body></html>
+</main><script src="../ui/navigation.js?v=1" defer></script>
+</body></html>
